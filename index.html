@@ -3,10 +3,10 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>KineSim Lab — Advanced 3D Biomechanics Studio</title>
-  <meta name="description" content="Advanced 3D biomechanics studio featuring an articulated multi-head PBR muscle rig, Hill-type muscle physics, live EMG telemetry, MoveKit exercise database, synchronized reference video, and Flexodeal finite-element solver workbench." />
-  <meta property="og:title" content="KineSim Lab — Advanced 3D Biomechanics Studio" />
-  <meta property="og:description" content="Articulated multi-head PBR muscle rig, Hill-type muscle physics, live EMG telemetry, synchronized reference video, and Flexodeal FE solver workbench." />
+  <title>KineSim Lab — Clinical 3D Biomechanics Studio</title>
+  <meta name="description" content="Clinical 3D biomechanics studio featuring an anatomical dissection muscle rig, Hill-type physics, live EMG spectra, multi-rep fatigue simulator, interactive 3D volumetric FE tear mesh, goniometer video comparison, and clinical PDF/JSON reporting." />
+  <meta property="og:title" content="KineSim Lab — Clinical 3D Biomechanics Studio" />
+  <meta property="og:description" content="Clinical 3D biomechanics studio with anatomical layer dissection, interactive 3D volumetric FE pathology mesh, multi-rep fatigue simulation, and side-by-side scenario comparison." />
   <link rel="stylesheet" href="./src/css/styles.css" />
 </head>
 <body>
@@ -14,30 +14,46 @@
     <div class="brand">
       <div class="brand-dot"></div>
       <h1>KineSim Lab</h1>
-      <span class="ver-badge">v3.0 Studio</span>
+      <span class="ver-badge">v4 Clinical</span>
     </div>
     <div class="topbar-controls">
       <button id="btn-toggle-left" class="btn">« Exercises</button>
+      <div class="seg-group" title="3D Stage View">
+        <button class="seg-btn active" data-stage="rig">3D Rig</button>
+        <button class="seg-btn" data-stage="fe3d">3D FE Mesh</button>
+      </div>
       <div class="seg-group" title="Muscle Heatmap Mode">
         <button class="seg-btn active" data-vmode="anatomical">PBR</button>
         <button class="seg-btn" data-vmode="thermal">EMG</button>
         <button class="seg-btn" data-vmode="strain">FE</button>
+        <button class="seg-btn" data-vmode="rom">ROM</button>
       </div>
       <button id="btn-xray" class="btn">X-Ray</button>
       <button id="btn-vectors" class="btn active">Vectors</button>
       <button id="btn-props" class="btn active">Props</button>
+      <button id="btn-open-compare" class="btn compare-btn" title="Side-by-Side Clinical Scenario Comparison">Compare A/B</button>
       <button id="btn-toggle-right" class="btn">Lab Panel »</button>
     </div>
   </header>
 
   <main class="workspace">
-    <!-- Left Panel: MoveKit Exercise Database -->
+    <!-- Left Panel: MoveKit Exercise Database + Guided Clinical Presets -->
     <aside id="panel-left" class="panel">
       <div class="panel-header">
-        <span>MoveKit Database</span>
+        <span>Clinical Studio</span>
         <span id="db-source" class="source-label">Loading…</span>
       </div>
       <div class="panel-body">
+        <div class="section-card guided-card">
+          <div class="section-title">Guided Clinical Presets</div>
+          <div class="preset-grid">
+            <button class="chip preset-btn" data-cpreset="rehab">Return-to-Sport</button>
+            <button class="chip preset-btn" data-cpreset="tear">Acute Tear FE</button>
+            <button class="chip preset-btn" data-cpreset="tendon">Tendon Load</button>
+            <button class="chip preset-btn" data-cpreset="fatigue">Fatigue Profile</button>
+          </div>
+        </div>
+
         <input id="ex-search" type="text" placeholder="Search exercise or muscle…" />
         <div id="cat-filters" class="chip-row">
           <button class="chip active" data-cat="All">All</button>
@@ -67,12 +83,34 @@
           <div class="hud-row">
             <span id="phase-badge" class="phase-pill iso">ISOMETRIC</span>
             <span id="rep-badge" class="hud-mini">REP 0</span>
+            <span id="stage-badge" class="hud-mini" style="display:none;color:#fda4af;border-color:rgba(244,63,94,0.45);">3D FE SPECIMEN</span>
           </div>
         </div>
 
         <div class="hud-top-right">
           <span id="hud-torque" class="hud-mini">0.0 N·m</span>
           <span id="fps-counter" class="fps-pill">60 FPS</span>
+        </div>
+
+        <!-- Floating Anatomical Layer Dissection Slider -->
+        <div id="dissect-bar" class="dissect-bar">
+          <div class="dissect-head">
+            <span>DISSECTION</span>
+            <strong id="dissect-label">Fascia</strong>
+          </div>
+          <input id="sl-dissect" type="range" min="0" max="4" step="0.05" value="3" />
+          <div class="dissect-ticks">
+            <button class="tick-btn" data-dl="0">Bone</button>
+            <button class="tick-btn" data-dl="1">Deep</button>
+            <button class="tick-btn" data-dl="2">Muscle</button>
+            <button class="tick-btn active" data-dl="3">Fascia</button>
+            <button class="tick-btn" data-dl="4">Skin</button>
+          </div>
+        </div>
+
+        <div id="fe-banner" class="fe-banner" style="display:none;">
+          <span>Click any 3D voxel to relocate tear epicenter</span>
+          <button id="btn-back-rig" class="btn sm primary">Return to 3D Rig</button>
         </div>
 
         <div id="heatmap-legend" class="heatmap-legend" style="display:none;">
@@ -112,7 +150,7 @@
             <button class="btn cam-btn" data-cam="upper">Upper</button>
             <button class="btn cam-btn" data-cam="lower">Lower</button>
           </div>
-          <span class="hint-text">Drag orbit · Scroll zoom · Click muscle to inspect</span>
+          <span class="hint-text">Drag orbit · Scroll zoom · Click muscle or FE voxel</span>
         </div>
       </div>
     </section>
@@ -125,7 +163,7 @@
         <button class="tab-btn" data-tab="video">Ref Video</button>
       </div>
 
-      <!-- Tab 1: Live Hill-Type Biomechanics & Telemetry -->
+      <!-- Tab 1: Live Hill-Type Biomechanics, Fatigue Sim & Telemetry -->
       <div id="tab-telemetry" class="panel-body">
         <div class="section-card">
           <div class="section-title">Instantaneous Biomechanics</div>
@@ -139,34 +177,72 @@
           </div>
         </div>
 
+        <!-- ROM Deficit & Clinical Impingement Card -->
+        <div id="rom-card" class="section-card">
+          <div class="section-header-inline">
+            <div class="section-title">ROM Deficit &amp; Impingement</div>
+            <span id="rom-status-badge" class="risk-pill low">NORMAL</span>
+          </div>
+          <div id="rom-alert-note" class="muted-text" style="font-size:10px;">All joints within healthy functional ROM.</div>
+          <label class="check-pill" style="font-size:10px;"><input id="chk-rom-halos" type="checkbox" checked /> Show 3D Impingement Halos</label>
+          <div class="slider-row">
+            <div class="slider-label"><span>Simulated Joint Restriction</span><strong id="val-rom-rest">0%</strong></div>
+            <input id="sl-rom-rest" type="range" min="0" max="45" step="5" value="0" />
+          </div>
+          <div id="rom-bars" class="rom-bars"></div>
+        </div>
+
+        <!-- Multi-Rep Workout & Progressive Fatigue Simulator -->
         <div class="section-card">
-          <div class="section-title">Subject &amp; Load Parameters</div>
-          <div class="slider-row">
-            <div class="slider-label"><span>External Load</span><strong id="val-load">16 kg</strong></div>
-            <input id="sl-load" type="range" min="0" max="180" step="2" value="16" />
+          <div class="section-header-inline">
+            <div class="section-title">Multi-Rep Fatigue Simulator</div>
+            <span id="wk-status-badge" class="source-label">Idle</span>
           </div>
-          <div class="slider-row">
-            <div class="slider-label"><span>Body Mass</span><strong id="val-mass">78 kg</strong></div>
-            <input id="sl-mass" type="range" min="45" max="140" step="1" value="78" />
+          <select id="wk-preset">
+            <option value="rehab_iso">Rehab Tolerance (2×8 @ 45%)</option>
+            <option value="hypertrophy">Hypertrophy Block (3×10 @ 72%)</option>
+            <option value="eccentric">Eccentric Overload (4×6 @ 88%)</option>
+            <option value="stress_test">Fatigue Stress Test (1×20 @ 65%)</option>
+          </select>
+          <p id="wk-note" class="muted-text" style="font-size:10px;"></p>
+          <div class="kpi-grid cols-3">
+            <div class="kpi"><span>Set / Rep</span><strong id="wk-setrep">1/2 · 0/8</strong></div>
+            <div class="kpi"><span>Cum. Fatigue</span><strong id="wk-fat">0%</strong></div>
+            <div class="kpi"><span>Tendon Load</span><strong id="wk-tendon">0%</strong></div>
           </div>
-          <div class="slider-row">
-            <div class="slider-label"><span>Rep Tempo</span><strong id="val-tempo">3.0 s</strong></div>
-            <input id="sl-tempo" type="range" min="1.2" max="6.0" step="0.2" value="3.0" />
-          </div>
-          <div class="slider-row">
-            <div class="slider-label"><span>Neuromuscular Fatigue</span><strong id="val-fatigue">0%</strong></div>
-            <input id="sl-fatigue" type="range" min="0" max="100" step="5" value="0" />
+          <canvas id="wk-decay-canvas" width="300" height="72"></canvas>
+          <label class="check-pill" style="font-size:10px;"><input id="wk-couple-dmg" type="checkbox" checked /> Couple fatigue into FE micro-trauma</label>
+          <div class="btn-grid">
+            <button id="btn-wk-start" class="btn primary sm">Start Protocol</button>
+            <button id="btn-wk-reset" class="btn sm">Reset Protocol</button>
           </div>
         </div>
+
+        <details class="section-card pro-details">
+          <summary class="pro-summary">Pro Controls · Subject &amp; Load</summary>
+          <div class="pro-body">
+            <div class="slider-row">
+              <div class="slider-label"><span>External Load</span><strong id="val-load">16 kg</strong></div>
+              <input id="sl-load" type="range" min="0" max="180" step="2" value="16" />
+            </div>
+            <div class="slider-row">
+              <div class="slider-label"><span>Body Mass</span><strong id="val-mass">78 kg</strong></div>
+              <input id="sl-mass" type="range" min="45" max="140" step="1" value="78" />
+            </div>
+            <div class="slider-row">
+              <div class="slider-label"><span>Rep Tempo</span><strong id="val-tempo">3.0 s</strong></div>
+              <input id="sl-tempo" type="range" min="1.2" max="6.0" step="0.2" value="3.0" />
+            </div>
+            <div class="slider-row">
+              <div class="slider-label"><span>Neuromuscular Fatigue</span><strong id="val-fatigue">0%</strong></div>
+              <input id="sl-fatigue" type="range" min="0" max="100" step="5" value="0" />
+            </div>
+          </div>
+        </details>
 
         <div class="section-card">
           <div class="section-title">Live EMG Oscilloscope</div>
           <canvas id="emg-canvas" width="300" height="106"></canvas>
-        </div>
-
-        <div class="section-card">
-          <div class="section-title">Hill-Type Force Curves</div>
-          <canvas id="hill-canvas" width="300" height="114"></canvas>
         </div>
 
         <div class="section-card">
@@ -177,14 +253,28 @@
           <div id="emg-spectrum-root"></div>
         </div>
 
+        <details class="section-card pro-details">
+          <summary class="pro-summary">Hill-Type Force Curves</summary>
+          <div class="pro-body">
+            <canvas id="hill-canvas" width="300" height="114"></canvas>
+          </div>
+        </details>
+
         <div class="section-card">
           <div class="section-header-inline">
-            <div class="section-title">Comparison Snapshots</div>
+            <div class="section-title">Snapshots &amp; Clinical Reports</div>
             <div class="inline-actions">
               <button id="btn-snap" class="btn primary sm">Save</button>
               <button id="btn-csv" class="btn sm">CSV</button>
             </div>
           </div>
+          <div class="btn-grid">
+            <button id="btn-cap-a" class="btn sm">Capture A</button>
+            <button id="btn-cap-b" class="btn sm">Capture B</button>
+            <button id="btn-exp-json" class="btn sm">Export JSON</button>
+            <button id="btn-imp-json" class="btn sm">Import JSON</button>
+          </div>
+          <input id="json-file-input" type="file" accept="application/json" style="display:none;" />
           <div id="snapshot-list" class="snapshot-list">
             <div class="empty-msg">Click Save to capture load/force snapshots for comparison.</div>
           </div>
@@ -202,6 +292,10 @@
             </div>
           </div>
           <select id="flex-muscle-select"></select>
+          <div class="btn-grid">
+            <button id="btn-toggle-fe3d" class="btn primary sm">Inspect 3D Voxel Block</button>
+            <button id="btn-open-compare-fe" class="btn sm">Compare A/B</button>
+          </div>
           <div class="kpi-grid cols-3">
             <div class="kpi"><span>Pennation α₀</span><strong id="kpi-alpha">12.0°</strong></div>
             <div class="kpi"><span>Fiber θ₀</span><strong id="kpi-theta">12.0°</strong></div>
@@ -237,6 +331,23 @@
             <div class="kpi"><span>Heal Est.</span><strong id="path-heal">0 wks</strong></div>
           </div>
 
+          <div id="strain-alarm-box" class="strain-alarm-box safe">
+            <div class="strain-alarm-head">
+              <span>PEAK STRAIN-RATE ALARM</span>
+              <span id="strain-alarm-badge" class="alarm-pill safe">SAFE</span>
+            </div>
+            <div class="strain-alarm-metrics">
+              <span>Live ε̇ <strong id="sr-live">0.0%/s</strong></span>
+              <span>Peak ε̇ <strong id="sr-peak">0.0%/s</strong></span>
+              <span>Limit <strong id="sr-limit">34.0%/s</strong></span>
+            </div>
+            <div class="strain-meter">
+              <div id="sr-fill" class="strain-meter-fill" style="width:0%"></div>
+              <div id="sr-thresh-mark" class="strain-thresh-mark" style="left:72%" title="Avulsion Yield Threshold"></div>
+            </div>
+            <div id="sr-note" class="strain-alarm-note">Strain rate within collagen viscoelastic tolerance.</div>
+          </div>
+
           <div class="slider-row">
             <div class="slider-label"><span>Tear Severity</span><strong id="val-p-sev">62%</strong></div>
             <input id="sl-p-sev" type="range" min="0" max="1" step="0.02" value="0.62" />
@@ -259,69 +370,73 @@
           </div>
         </div>
 
-        <div class="section-card">
-          <div class="section-title">Geometry &amp; Solver Parameters</div>
-          <div class="slider-row">
-            <div class="slider-label"><span>Pennation Angle</span><strong id="val-pennation">12.0°</strong></div>
-            <input id="sl-pennation" type="range" min="4" max="38" step="0.5" value="12" />
+        <details class="section-card pro-details">
+          <summary class="pro-summary">Pro Controls · Geometry &amp; Solver</summary>
+          <div class="pro-body">
+            <div class="slider-row">
+              <div class="slider-label"><span>Pennation Angle</span><strong id="val-pennation">12.0°</strong></div>
+              <input id="sl-pennation" type="range" min="4" max="38" step="0.5" value="12" />
+            </div>
+            <div class="slider-row">
+              <div class="slider-label"><span>Muscle Length</span><strong id="val-length">0.280 m</strong></div>
+              <input id="sl-length" type="range" min="0.14" max="0.52" step="0.005" value="0.28" />
+            </div>
+            <div class="slider-row">
+              <div class="slider-label"><span>Muscle Width</span><strong id="val-width">0.045 m</strong></div>
+              <input id="sl-width" type="range" min="0.02" max="0.12" step="0.002" value="0.045" />
+            </div>
+            <div class="slider-row">
+              <div class="slider-label"><span>Thickness</span><strong id="val-thick">0.034 m</strong></div>
+              <input id="sl-thick" type="range" min="0.014" max="0.085" step="0.001" value="0.034" />
+            </div>
+            <div class="slider-row">
+              <div class="slider-label"><span>Peak Activation a(t)</span><strong id="val-act">90%</strong></div>
+              <input id="sl-act" type="range" min="0.1" max="1.0" step="0.05" value="0.90" />
+            </div>
+            <div class="slider-row">
+              <div class="slider-label"><span>Max Strain ε</span><strong id="val-strain">20%</strong></div>
+              <input id="sl-strain" type="range" min="0.05" max="0.40" step="0.01" value="0.20" />
+            </div>
+            <div class="slider-row">
+              <div class="slider-label"><span>Specific Tension σ₀</span><strong id="val-tension">300 kPa</strong></div>
+              <input id="sl-tension" type="range" min="150" max="500" step="10" value="300" />
+            </div>
+            <div class="slider-row">
+              <div class="slider-label"><span>FE Mesh Refinements</span><strong id="val-refine">3</strong></div>
+              <input id="sl-refine" type="range" min="1" max="6" step="1" value="3" />
+            </div>
           </div>
-          <div class="slider-row">
-            <div class="slider-label"><span>Muscle Length</span><strong id="val-length">0.280 m</strong></div>
-            <input id="sl-length" type="range" min="0.14" max="0.52" step="0.005" value="0.28" />
-          </div>
-          <div class="slider-row">
-            <div class="slider-label"><span>Muscle Width</span><strong id="val-width">0.045 m</strong></div>
-            <input id="sl-width" type="range" min="0.02" max="0.12" step="0.002" value="0.045" />
-          </div>
-          <div class="slider-row">
-            <div class="slider-label"><span>Thickness</span><strong id="val-thick">0.034 m</strong></div>
-            <input id="sl-thick" type="range" min="0.014" max="0.085" step="0.001" value="0.034" />
-          </div>
-          <div class="slider-row">
-            <div class="slider-label"><span>Peak Activation a(t)</span><strong id="val-act">90%</strong></div>
-            <input id="sl-act" type="range" min="0.1" max="1.0" step="0.05" value="0.90" />
-          </div>
-          <div class="slider-row">
-            <div class="slider-label"><span>Max Strain ε</span><strong id="val-strain">20%</strong></div>
-            <input id="sl-strain" type="range" min="0.05" max="0.40" step="0.01" value="0.20" />
-          </div>
-          <div class="slider-row">
-            <div class="slider-label"><span>Specific Tension σ₀</span><strong id="val-tension">300 kPa</strong></div>
-            <input id="sl-tension" type="range" min="150" max="500" step="10" value="300" />
-          </div>
-          <div class="slider-row">
-            <div class="slider-label"><span>FE Mesh Refinements</span><strong id="val-refine">3</strong></div>
-            <input id="sl-refine" type="range" min="1" max="6" step="1" value="3" />
-          </div>
-        </div>
+        </details>
 
-        <div class="section-card">
-          <div class="section-title">Manual Joint Angles</div>
-          <div class="slider-row">
-            <div class="slider-label"><span>Shoulder Flexion</span><strong id="jv-shoulderR">10°</strong></div>
-            <input id="j-shoulderR" type="range" min="-30" max="175" step="1" value="10" />
+        <details class="section-card pro-details">
+          <summary class="pro-summary">Pro Controls · Manual Joint Angles</summary>
+          <div class="pro-body">
+            <div class="slider-row">
+              <div class="slider-label"><span>Shoulder Flexion</span><strong id="jv-shoulderR">10°</strong></div>
+              <input id="j-shoulderR" type="range" min="-30" max="175" step="1" value="10" />
+            </div>
+            <div class="slider-row">
+              <div class="slider-label"><span>Shoulder Abduction</span><strong id="jv-shoulderAbdR">0°</strong></div>
+              <input id="j-shoulderAbdR" type="range" min="0" max="140" step="1" value="0" />
+            </div>
+            <div class="slider-row">
+              <div class="slider-label"><span>Elbow Flexion</span><strong id="jv-elbowR">110°</strong></div>
+              <input id="j-elbowR" type="range" min="0" max="145" step="1" value="110" />
+            </div>
+            <div class="slider-row">
+              <div class="slider-label"><span>Hip Flexion</span><strong id="jv-hipR">0°</strong></div>
+              <input id="j-hipR" type="range" min="-35" max="115" step="1" value="0" />
+            </div>
+            <div class="slider-row">
+              <div class="slider-label"><span>Knee Flexion</span><strong id="jv-kneeR">4°</strong></div>
+              <input id="j-kneeR" type="range" min="0" max="135" step="1" value="4" />
+            </div>
+            <div class="slider-row">
+              <div class="slider-label"><span>Spine Lean</span><strong id="jv-spine">0°</strong></div>
+              <input id="j-spine" type="range" min="-20" max="55" step="1" value="0" />
+            </div>
           </div>
-          <div class="slider-row">
-            <div class="slider-label"><span>Shoulder Abduction</span><strong id="jv-shoulderAbdR">0°</strong></div>
-            <input id="j-shoulderAbdR" type="range" min="0" max="140" step="1" value="0" />
-          </div>
-          <div class="slider-row">
-            <div class="slider-label"><span>Elbow Flexion</span><strong id="jv-elbowR">110°</strong></div>
-            <input id="j-elbowR" type="range" min="0" max="145" step="1" value="110" />
-          </div>
-          <div class="slider-row">
-            <div class="slider-label"><span>Hip Flexion</span><strong id="jv-hipR">0°</strong></div>
-            <input id="j-hipR" type="range" min="-35" max="115" step="1" value="0" />
-          </div>
-          <div class="slider-row">
-            <div class="slider-label"><span>Knee Flexion</span><strong id="jv-kneeR">4°</strong></div>
-            <input id="j-kneeR" type="range" min="0" max="135" step="1" value="4" />
-          </div>
-          <div class="slider-row">
-            <div class="slider-label"><span>Spine Lean</span><strong id="jv-spine">0°</strong></div>
-            <input id="j-spine" type="range" min="-20" max="55" step="1" value="0" />
-          </div>
-        </div>
+        </details>
 
         <div class="section-card">
           <div class="section-title">Export Flexodeal Solver Bundle</div>
@@ -338,11 +453,34 @@
         </div>
       </div>
 
-      <!-- Tab 3: Synchronized Reference Video Engine -->
+      <!-- Tab 3: Synchronized Reference Video + AI-Free Webcam Goniometer -->
       <div id="tab-video" class="panel-body" style="display:none;">
         <div class="section-card">
-          <div class="section-title">Side-by-Side Form Video</div>
-          <div id="video-box" class="video-box">Load a local video or paste a URL below</div>
+          <div class="section-header-inline">
+            <div class="section-title">Video &amp; Pose Goniometer</div>
+            <button id="btn-webcam" class="btn sm">Start Webcam</button>
+          </div>
+          <div class="video-stage">
+            <div id="video-box" class="video-box">Load a video, URL, or start live webcam</div>
+            <canvas id="gonio-canvas" width="320" height="180" class="gonio-canvas"></canvas>
+          </div>
+          <div class="toggle-grid">
+            <label class="check-pill"><input id="gonio-enable" type="checkbox" /> 3-Pt Goniometer</label>
+            <select id="gonio-joint" style="flex:1;">
+              <option value="elbowR">Elbow Flex</option>
+              <option value="kneeR">Knee Flex</option>
+              <option value="hipR">Hip Hinge</option>
+              <option value="shoulderR">Shoulder Flex</option>
+              <option value="spine">Trunk Lean</option>
+            </select>
+          </div>
+          <div id="gonio-readout" class="kpi-grid cols-3" style="display:none;">
+            <div class="kpi"><span>Video Angle</span><strong id="gn-vid">0°</strong></div>
+            <div class="kpi"><span>3D Rig</span><strong id="gn-rig">0°</strong></div>
+            <div class="kpi"><span>Δ Delta</span><strong id="gn-diff">0°</strong></div>
+          </div>
+          <button id="btn-save-angle" class="btn sm" style="display:none;">Save Angle Check</button>
+
           <label class="field-label">Upload Local MP4 / WebM / MOV</label>
           <input id="vid-file" type="file" accept="video/mp4,video/webm,video/quicktime" />
           <label class="field-label">Direct Video or YouTube URL</label>
@@ -368,16 +506,69 @@
 
         <div class="section-card">
           <div class="section-header-inline">
-            <div class="section-title">Form Checkpoints</div>
+            <div class="section-title">Form Checkpoints &amp; Angle Log</div>
             <button id="btn-add-mark" class="btn sm primary">+ Mark Phase</button>
           </div>
           <div id="checkpoint-list" class="checkpoint-list">
             <div class="empty-msg">Mark bottom, sticking point, or lockout positions.</div>
           </div>
+          <div id="angle-log-list" class="checkpoint-list"></div>
         </div>
       </div>
     </aside>
   </main>
+
+  <!-- Clinical Side-by-Side Scenario Comparison & Report Modal -->
+  <div id="compare-modal" class="modal-backdrop" style="display:none;">
+    <div class="compare-dialog">
+      <div class="compare-header">
+        <div>
+          <h2>Clinical Scenario Comparison (A vs B)</h2>
+          <p class="muted-text">Side-by-side biomechanical load, pathology stress, and sEMG spectral deltas.</p>
+        </div>
+        <button id="btn-close-compare" class="btn">Close</button>
+      </div>
+
+      <div class="compare-actions-bar">
+        <button id="btn-modal-cap-a" class="btn primary sm">Capture Current → A</button>
+        <button id="btn-modal-cap-b" class="btn danger sm">Capture Current → B</button>
+        <button id="btn-modal-swap" class="btn sm">Swap A ↔ B</button>
+        <span style="flex:1;"></span>
+        <button id="btn-report-json" class="btn sm">Export JSON</button>
+        <button id="btn-report-html" class="btn sm">Download HTML Report</button>
+        <button id="btn-report-print" class="btn primary sm">Print / Save PDF</button>
+      </div>
+
+      <div class="compare-grid">
+        <div class="compare-col">
+          <div class="section-title" style="color:#38bdf8;">Scenario A (Baseline)</div>
+          <div id="cmp-meta-a" class="cmp-meta">Not captured yet</div>
+          <canvas id="cmp-vox-a" width="280" height="128" class="cmp-vox"></canvas>
+        </div>
+        <div class="compare-col">
+          <div class="section-title" style="color:#fb7185;">Scenario B (Comparison)</div>
+          <div id="cmp-meta-b" class="cmp-meta">Not captured yet</div>
+          <canvas id="cmp-vox-b" width="280" height="128" class="cmp-vox"></canvas>
+        </div>
+      </div>
+
+      <div class="section-card">
+        <div class="section-title">Normalized Metric Profile (Recharts)</div>
+        <div id="compare-chart-root"></div>
+      </div>
+
+      <div class="section-card">
+        <div class="section-title">Clinical Delta Matrix</div>
+        <div id="compare-table-wrap"></div>
+      </div>
+
+      <div class="section-card">
+        <div class="section-title">Clinical Interpretation &amp; Notes</div>
+        <div id="compare-summary" class="cmp-summary">Capture both Scenario A and Scenario B to generate clinical delta guidance.</div>
+        <textarea id="clinician-notes" rows="2" placeholder="Enter patient notes, pain score (VAS), or rehab progression plan…"></textarea>
+      </div>
+    </div>
+  </div>
 
   <script type="module" src="./src/app.js"></script>
 </body>

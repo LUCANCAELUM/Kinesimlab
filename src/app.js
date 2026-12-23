@@ -2,6 +2,7 @@ import { loadExercises } from './data/exercises.js';
 import {
   computeFlexodealKinematics,
   computePathologyMetrics,
+  computeStrainRateRisk,
   PATHOLOGY_PRESETS,
   buildParameterFile,
   buildDamageFieldFile,
@@ -20,30 +21,50 @@ import {
 } from './simulation/biomechanics.js';
 import { SceneManager } from './scene/SceneManager.js';
 import { computeEmgSpectrum, mountEmgSpectrum } from './components/EmgSpectrumChart.jsx';
+import { mountCompareChart } from './components/CompareChart.jsx';
+import {
+  WORKOUT_PRESETS,
+  createWorkoutState,
+  onWorkoutRepCompleted,
+  tickWorkoutRest,
+  drawForceDecaySparkline
+} from './simulation/workoutSim.js';
+import { VideoGoniometer } from './simulation/poseTracker.js';
+import {
+  buildClinicalSummary,
+  exportSessionJson,
+  buildClinicalReportHtml
+} from './simulation/reportExport.js';
+import { evaluateRomDeficit } from './simulation/romDeficit.js';
 
 const SNAPSHOT_KEY = 'kinesim_snapshots_v3';
+const COMPARE_KEY = 'kinesim_compare_v4';
 
-function loadSnapshots() {
+function loadJson(key, fallback) {
   try {
-    const raw = localStorage.getItem(SNAPSHOT_KEY);
-    return raw ? JSON.parse(raw) : [];
+    const raw = localStorage.getItem(key);
+    return raw ? JSON.parse(raw) : fallback;
   } catch {
-    return [];
+    return fallback;
   }
 }
 
-function saveSnapshots(list) {
+function saveJson(key, val) {
   try {
-    localStorage.setItem(SNAPSHOT_KEY, JSON.stringify(list));
+    localStorage.setItem(key, JSON.stringify(val));
   } catch {
     // Ignore storage quota issues
   }
 }
 
+const savedCompare = loadJson(COMPARE_KEY, { a: null, b: null, notes: '' });
+
 const state = {
   exercises: [],
   activeExercise: null,
   activeCategory: 'All',
+  stageView: 'rig',
+  dissectionLevel: 3.0,
   autoAnimate: true,
   phase: 0, // normalized [0..1] per rep
   repCount: 0,
@@ -88,9 +109,20 @@ const state = {
     microTrauma: 0.42,
     cycles: 0
   },
+  workout: createWorkoutState('rehab_iso'),
+  compare: {
+    a: savedCompare.a || null,
+    b: savedCompare.b || null,
+    notes: savedCompare.notes || ''
+  },
+  angleChecks: [],
+  romRestriction: 0,
+  showRomHalos: true,
+  lastRom: null,
   lastBio: null,
+  lastSpectrum: null,
   history: [],
-  snapshots: loadSnapshots(),
+  snapshots: loadJson(SNAPSHOT_KEY, []),
   checkpoints: []
 };
 
@@ -99,8 +131,18 @@ const el = (id) => document.getElementById(id);
 const sceneMgr = new SceneManager(
   el('canvas-wrap'),
   (muscleName) => selectMuscle(muscleName),
-  (muscleName, x, y) => updateHoverTooltip(muscleName, x, y)
+  (label, x, y, isVoxel = false) => updateHoverTooltip(label, x, y, isVoxel),
+  (uNorm) => handle3dVoxelClick(uNorm)
 );
+
+function handle3dVoxelClick(uNorm) {
+  if (!state.pathology.enabled) {
+    setFeMode(true);
+  }
+  state.pathology.location = Math.min(0.9, Math.max(0.1, Number(uNorm.toFixed(2))));
+  el('sl-p-loc').value = state.pathology.location;
+  updateFlexodealUI();
+}
 
 // Populate muscle selector dropdown
 const muscleSelect = el('flex-muscle-select');
@@ -112,17 +154,27 @@ sceneMgr.rig.getMuscleNames().forEach((name) => {
 });
 muscleSelect.addEventListener('change', (e) => selectMuscle(e.target.value));
 
-function updateHoverTooltip(muscleName, x, y) {
+function updateHoverTooltip(label, x, y, isVoxel = false) {
   const tip = el('hover-tooltip');
-  if (!muscleName || !state.lastBio) {
+  if (!label) {
     tip.style.display = 'none';
     return;
   }
-  const act = state.lastBio.activationMap[muscleName] ?? 0;
-  const estForce = (state.lastBio.muscleForceN * Math.max(0.12, act)).toFixed(0);
-  const estStrain = (state.flex.maxStrain * act * 100).toFixed(1);
-  tip.innerHTML = `<strong style="color:#38bdf8">${muscleName}</strong><br/>EMG: ${(act * 100).toFixed(0)}% · F≈${estForce} N · ε≈${estStrain}%`;
-  tip.style.left = `${Math.min(x + 14, el('canvas-wrap').clientWidth - 190)}px`;
+  if (isVoxel) {
+    tip.innerHTML = `<strong style="color:#fda4af">${label}</strong><br/>Click to move tear epicenter`;
+  } else if (state.lastBio) {
+    const act = state.lastBio.activationMap[label] ?? 0;
+    const estForce = (state.lastBio.muscleForceN * Math.max(0.12, act)).toFixed(0);
+    const estStrain = (state.flex.maxStrain * act * 100).toFixed(1);
+    const romVal = state.lastRom?.muscleScores?.[label] ?? 0;
+    const romTag = sceneMgr.rig.visualMode === 'rom'
+      ? ` · ROM Def: ${(romVal * 100).toFixed(0)}%`
+      : '';
+    tip.innerHTML = `<strong style="color:#38bdf8">${label}</strong><br/>EMG: ${(act * 100).toFixed(0)}% · F≈${estForce} N · ε≈${estStrain}%${romTag}`;
+  } else {
+    return;
+  }
+  tip.style.left = `${Math.min(x + 14, el('canvas-wrap').clientWidth - 220)}px`;
   tip.style.top = `${Math.max(10, y - 34)}px`;
   tip.style.display = 'block';
 }
@@ -295,7 +347,7 @@ function renderSnapshots() {
   box.querySelectorAll('[data-del]').forEach((btn) => {
     btn.addEventListener('click', () => {
       state.snapshots.splice(Number(btn.dataset.del), 1);
-      saveSnapshots(state.snapshots);
+      saveJson(SNAPSHOT_KEY, state.snapshots);
       renderSnapshots();
     });
   });
@@ -352,22 +404,53 @@ el('btn-toggle-right').addEventListener('click', () => {
 
 // Heatmap Mode Segmented Control
 document.querySelectorAll('[data-vmode]').forEach((btn) => {
-  btn.addEventListener('click', () => {
-    document.querySelectorAll('[data-vmode]').forEach((b) => b.classList.remove('active'));
-    btn.classList.add('active');
-    const mode = btn.dataset.vmode;
-    sceneMgr.rig.setVisualMode(mode);
-
-    const legend = el('heatmap-legend');
-    if (mode === 'anatomical') {
-      legend.style.display = 'none';
-    } else {
-      legend.style.display = 'block';
-      el('legend-title').textContent = mode === 'thermal' ? 'EMG ACTIVATION' : 'FE STRAIN / STRESS';
-      el('legend-bar').className = `legend-bar ${mode}`;
-    }
-  });
+  btn.addEventListener('click', () => setVisualMode(btn.dataset.vmode));
 });
+
+// ROM Deficit & Impingement Controls
+el('sl-rom-rest').addEventListener('input', (e) => {
+  state.romRestriction = Number(e.target.value) / 100;
+  el('val-rom-rest').textContent = `${e.target.value}%`;
+});
+el('chk-rom-halos').addEventListener('change', (e) => {
+  state.showRomHalos = e.target.checked;
+});
+
+function renderRomBars(rom) {
+  const badge = el('rom-status-badge');
+  const noteEl = el('rom-alert-note');
+  const box = el('rom-bars');
+  if (!rom || !box) return;
+
+  const worst = rom.worstJoint;
+  const cls = worst.status === 'IMPINGEMENT' ? 'crit' : (worst.status === 'CAUTION' ? 'mod' : 'low');
+  badge.textContent = worst.status;
+  badge.className = `risk-pill ${cls}`;
+  noteEl.textContent = worst.deficit >= 0.34
+    ? `${worst.shortLabel}: ${worst.note}`
+    : 'All joints within healthy functional ROM.';
+
+  const keys = ['shoulderR', 'elbowR', 'hipR', 'kneeR', 'spine'];
+  if (box.children.length !== keys.length) {
+    box.innerHTML = keys.map((k) => `
+      <div class="rom-row" data-rkey="${k}">
+        <div class="rom-row-head"><span class="rn">—</span><span class="rv">0°</span></div>
+        <div class="rom-track"><div class="rom-fill" style="width:0%;background:#10b981"></div></div>
+      </div>
+    `).join('');
+  }
+  keys.forEach((k, i) => {
+    const info = rom.jointScores[k];
+    const row = box.children[i];
+    if (!info || !row) return;
+    const pct = Math.round(info.deficit * 100);
+    row.querySelector('.rn').textContent = info.shortLabel;
+    row.querySelector('.rv').textContent = `${info.angleDeg}°/${info.limitDeg}° (${pct}%)`;
+    const fill = row.querySelector('.rom-fill');
+    fill.style.width = `${pct}%`;
+    fill.style.background = info.status === 'IMPINGEMENT' ? '#f43f5e' : (info.status === 'CAUTION' ? '#f59e0b' : '#10b981');
+  });
+}
 
 // Right panel tabs
 document.querySelectorAll('.tab-btn').forEach((btn) => {
@@ -466,6 +549,116 @@ el('sl-strain').addEventListener('input', (e) => { state.flex.maxStrain = parseF
 el('sl-tension').addEventListener('input', (e) => { state.flex.specificTensionKpa = parseFloat(e.target.value); updateFlexodealUI(); });
 el('sl-refine').addEventListener('input', (e) => { state.flex.refinements = parseInt(e.target.value, 10); updateFlexodealUI(); });
 
+function setStageView(view) {
+  state.stageView = view;
+  const isFe = view === 'fe3d';
+  sceneMgr.setSceneView(view);
+  document.querySelectorAll('[data-stage]').forEach((b) => b.classList.toggle('active', b.dataset.stage === view));
+  el('dissect-bar').style.display = isFe ? 'none' : 'flex';
+  el('fe-banner').style.display = isFe ? 'flex' : 'none';
+  el('stage-badge').style.display = isFe ? 'inline-block' : 'none';
+  el('btn-toggle-fe3d').textContent = isFe ? 'Return to 3D Rig' : 'Inspect 3D Voxel Block';
+  if (isFe) {
+    const kin = computeFlexodealKinematics(state.flex);
+    sceneMgr.feMesh.rebuild(state.flex, state.pathology);
+    sceneMgr.feMesh.updateAnimation(state.phase, state.lastBio?.primaryAct ?? 0.5, state.elapsedS, state.lastBio?.grfRatio ?? 1.0);
+    if (!state.pathology.enabled) {
+      el('fe-banner').querySelector('span').textContent = `3D Volumetric Mesh · ${kin.pcsaCm2.toFixed(1)} cm² PCSA · Click voxel to seed tear`;
+    } else {
+      el('fe-banner').querySelector('span').textContent = 'Click any 3D voxel to relocate tear epicenter';
+    }
+  }
+}
+
+document.querySelectorAll('[data-stage]').forEach((btn) => {
+  btn.addEventListener('click', () => setStageView(btn.dataset.stage));
+});
+el('btn-back-rig').addEventListener('click', () => setStageView('rig'));
+el('btn-toggle-fe3d').addEventListener('click', () => setStageView(state.stageView === 'fe3d' ? 'rig' : 'fe3d'));
+
+// Anatomical Dissection Slider
+const DISSECT_LABELS = ['Bone', 'Deep', 'Muscle', 'Fascia', 'Skin'];
+function applyDissection(val) {
+  state.dissectionLevel = Math.max(0, Math.min(4, Number(val)));
+  sceneMgr.rig.setDissectionLevel(state.dissectionLevel);
+  el('sl-dissect').value = state.dissectionLevel;
+  const idx = Math.round(state.dissectionLevel);
+  el('dissect-label').textContent = DISSECT_LABELS[idx] || 'Fascia';
+  document.querySelectorAll('.tick-btn').forEach((b) => {
+    b.classList.toggle('active', Number(b.dataset.dl) === idx);
+  });
+}
+el('sl-dissect').addEventListener('input', (e) => applyDissection(e.target.value));
+document.querySelectorAll('.tick-btn').forEach((b) => {
+  b.addEventListener('click', () => applyDissection(b.dataset.dl));
+});
+
+// Guided Clinical Presets
+function applyClinicalPreset(key) {
+  document.querySelectorAll('.preset-btn').forEach((b) => b.classList.toggle('active', b.dataset.cpreset === key));
+  if (key === 'rehab') {
+    setStageView('rig');
+    applyDissection(3.0);
+    setFeMode(false);
+    setVisualMode('anatomical');
+    loadWorkoutPreset('rehab_iso');
+    selectTab('telemetry');
+  } else if (key === 'tear') {
+    setFeMode(true);
+    applyPathologyPreset('grade2');
+    setStageView('fe3d');
+    selectTab('flexodeal');
+  } else if (key === 'tendon') {
+    setStageView('rig');
+    applyDissection(2.85);
+    setFeMode(true);
+    applyPathologyPreset('mtj');
+    setVisualMode('strain');
+    loadWorkoutPreset('eccentric');
+    selectTab('flexodeal');
+  } else if (key === 'fatigue') {
+    setStageView('rig');
+    applyDissection(2.4);
+    setFeMode(true);
+    applyPathologyPreset('fatigue');
+    setVisualMode('thermal');
+    loadWorkoutPreset('stress_test');
+    state.subject.fatigue = 0.55;
+    el('sl-fatigue').value = 55;
+    el('val-fatigue').textContent = '55%';
+    selectTab('telemetry');
+  }
+}
+
+function setVisualMode(mode) {
+  document.querySelectorAll('[data-vmode]').forEach((b) => b.classList.toggle('active', b.dataset.vmode === mode));
+  sceneMgr.rig.setVisualMode(mode);
+  const legend = el('heatmap-legend');
+  if (mode === 'anatomical') {
+    legend.style.display = 'none';
+  } else {
+    legend.style.display = 'block';
+    const titles = {
+      thermal: 'EMG ACTIVATION',
+      strain: 'FE STRAIN / STRESS',
+      rom: 'ROM DEFICIT / IMPINGEMENT'
+    };
+    el('legend-title').textContent = titles[mode] || 'HEATMAP';
+    el('legend-bar').className = `legend-bar ${mode}`;
+  }
+}
+
+function selectTab(tab) {
+  document.querySelectorAll('.tab-btn').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
+  el('tab-telemetry').style.display = tab === 'telemetry' ? 'flex' : 'none';
+  el('tab-flexodeal').style.display = tab === 'flexodeal' ? 'flex' : 'none';
+  el('tab-video').style.display = tab === 'video' ? 'flex' : 'none';
+}
+
+document.querySelectorAll('.preset-btn').forEach((btn) => {
+  btn.addEventListener('click', () => applyClinicalPreset(btn.dataset.cpreset));
+});
+
 // Pathology Mode Toggle & Controls
 function applyPathologyPreset(key) {
   const p = PATHOLOGY_PRESETS[key] || PATHOLOGY_PRESETS.grade2;
@@ -474,26 +667,29 @@ function applyPathologyPreset(key) {
   state.pathology.severity = p.severity;
   state.pathology.location = p.location;
   state.pathology.microTrauma = p.microTrauma;
+  el('path-preset').value = key;
   el('sl-p-sev').value = p.severity;
   el('sl-p-loc').value = p.location;
   el('sl-p-fat').value = p.microTrauma;
   updateFlexodealUI();
 }
 
-document.querySelectorAll('[data-femode]').forEach((btn) => {
-  btn.addEventListener('click', () => {
-    document.querySelectorAll('[data-femode]').forEach((b) => b.classList.remove('active'));
-    btn.classList.add('active');
-    const isPath = btn.dataset.femode === 'pathology';
-    state.pathology.enabled = isPath;
-    el('pathology-card').style.display = isPath ? 'flex' : 'none';
-    el('voxel-canvas').classList.toggle('path-active', isPath);
-    if (isPath && state.pathology.type === 'none') {
-      applyPathologyPreset(el('path-preset').value || 'grade2');
-    } else {
-      updateFlexodealUI();
-    }
+function setFeMode(isPath) {
+  document.querySelectorAll('[data-femode]').forEach((b) => {
+    b.classList.toggle('active', (b.dataset.femode === 'pathology') === isPath);
   });
+  state.pathology.enabled = isPath;
+  el('pathology-card').style.display = isPath ? 'flex' : 'none';
+  el('voxel-canvas').classList.toggle('path-active', isPath);
+  if (isPath && state.pathology.type === 'none') {
+    applyPathologyPreset(el('path-preset').value || 'grade2');
+  } else {
+    updateFlexodealUI();
+  }
+}
+
+document.querySelectorAll('[data-femode]').forEach((btn) => {
+  btn.addEventListener('click', () => setFeMode(btn.dataset.femode === 'pathology'));
 });
 
 el('path-preset').addEventListener('change', (e) => applyPathologyPreset(e.target.value));
@@ -562,13 +758,234 @@ el('btn-snap').addEventListener('click', () => {
     ts: Date.now()
   });
   state.snapshots = state.snapshots.slice(0, 8);
-  saveSnapshots(state.snapshots);
+  saveJson(SNAPSHOT_KEY, state.snapshots);
   renderSnapshots();
 });
 
 el('btn-csv').addEventListener('click', () => {
   if (state.history.length === 0) return;
   downloadTextFile('kinesim_telemetry.csv', buildTelemetryCsv(state.history), 'text/csv;charset=utf-8');
+});
+
+// Multi-Rep Workout & Progressive Fatigue Simulator
+function loadWorkoutPreset(presetId) {
+  state.workout = createWorkoutState(presetId);
+  el('wk-preset').value = presetId;
+  const p = WORKOUT_PRESETS[presetId] || WORKOUT_PRESETS.rehab_iso;
+  el('wk-note').textContent = p.note;
+  updateWorkoutUI();
+}
+
+function updateWorkoutUI() {
+  const ws = state.workout;
+  el('wk-setrep').textContent = `${ws.currentSet}/${ws.sets} · ${ws.currentRep}/${ws.repsPerSet}`;
+  el('wk-fat').textContent = `${Math.round(ws.cumulativeFatigue * 100)}%`;
+  el('wk-tendon').textContent = `${Math.round(ws.tendonStrainIndex * 100)}%`;
+  const badge = el('wk-status-badge');
+  if (ws.completed) badge.textContent = 'Completed';
+  else if (ws.resting) badge.textContent = `Rest ${Math.ceil(ws.restRemaining)}s`;
+  else if (ws.active) badge.textContent = 'Running';
+  else badge.textContent = 'Idle';
+  el('btn-wk-start').textContent = ws.active ? 'Pause Protocol' : 'Start Protocol';
+  drawForceDecaySparkline(el('wk-decay-canvas'), ws.peakForceDecay);
+}
+
+el('wk-preset').addEventListener('change', (e) => loadWorkoutPreset(e.target.value));
+el('btn-wk-start').addEventListener('click', () => {
+  if (state.workout.completed) {
+    loadWorkoutPreset(state.workout.presetId);
+  }
+  state.workout.active = !state.workout.active;
+  if (state.workout.active) {
+    setPlayState(true);
+    // Sync external load lightly with %1RM preset
+    const loadKg = Math.round(state.subject.bodyMassKg * (state.workout.loadPct / 100) * 0.65);
+    state.subject.loadKg = loadKg;
+    el('sl-load').value = loadKg;
+    el('val-load').textContent = `${loadKg} kg`;
+  }
+  updateWorkoutUI();
+});
+el('btn-wk-reset').addEventListener('click', () => {
+  loadWorkoutPreset(state.workout.presetId);
+  state.subject.fatigue = 0;
+  el('sl-fatigue').value = 0;
+  el('val-fatigue').textContent = '0%';
+});
+
+// Clinical Side-by-Side Comparison & Report System
+function buildScenarioSnapshot(label) {
+  const kin = computeFlexodealKinematics(state.flex);
+  const pm = computePathologyMetrics(state.flex, kin, state.pathology);
+  const bio = state.lastBio || { muscleForceN: kin.peakForceN, jointTorqueNm: 0, powerW: 0 };
+  return {
+    label,
+    exercise: state.activeExercise?.name || 'Exercise',
+    muscle: state.flex.muscleName,
+    loadKg: state.subject.loadKg,
+    fatigue: state.subject.fatigue,
+    forceN: Number(bio.muscleForceN.toFixed(1)),
+    torqueNm: Number(bio.jointTorqueNm.toFixed(1)),
+    powerW: Number(bio.powerW.toFixed(1)),
+    peakStressKpa: Number(pm.peakTearStressKpa.toFixed(1)),
+    kt: Number(pm.stressFactorKt.toFixed(2)),
+    damagedPct: Number(pm.damagedPct.toFixed(1)),
+    voidPct: Number(pm.voidPct.toFixed(1)),
+    retentionPct: Number((pm.forceRetention * 100).toFixed(1)),
+    gradeLabel: pm.gradeLabel,
+    recoveryWeeks: pm.recoveryWeeks,
+    mdfHz: state.lastSpectrum?.mdfHz ?? 112,
+    flex: { ...state.flex },
+    pathology: { ...state.pathology },
+    capturedAt: new Date().toISOString()
+  };
+}
+
+function captureScenario(slot) {
+  state.compare[slot] = buildScenarioSnapshot(slot === 'a' ? 'Baseline A' : 'Scenario B');
+  saveJson(COMPARE_KEY, state.compare);
+  renderCompareModal();
+}
+
+function renderCompareModal() {
+  const { a, b, notes } = state.compare;
+  el('clinician-notes').value = notes || '';
+
+  const fillMeta = (id, s) => {
+    el(id).innerHTML = s
+      ? `<strong>${s.exercise}</strong> · ${s.muscle}<br/>Load ${s.loadKg} kg · Fatigue ${Math.round(s.fatigue * 100)}% · ${s.gradeLabel}`
+      : 'Not captured yet — click Capture above.';
+  };
+  fillMeta('cmp-meta-a', a);
+  fillMeta('cmp-meta-b', b);
+
+  if (a) {
+    const kinA = computeFlexodealKinematics(a.flex);
+    drawVoxelSchematic(el('cmp-vox-a'), a.flex, kinA, 0.45, 0.72, a.pathology);
+  }
+  if (b) {
+    const kinB = computeFlexodealKinematics(b.flex);
+    drawVoxelSchematic(el('cmp-vox-b'), b.flex, kinB, 0.45, 0.72, b.pathology);
+  }
+
+  mountCompareChart(el('compare-chart-root'), a, b);
+
+  const tbl = el('compare-table-wrap');
+  if (!a || !b) {
+    tbl.innerHTML = '<div class="empty-msg">Capture both Scenario A and Scenario B to inspect exact clinical deltas.</div>';
+  } else {
+    const dRow = (label, va, vb, unit, invertGood = false) => {
+      const d = vb - va;
+      const color = Math.abs(d) < 0.05 ? '#94a3b8' : ((invertGood ? d < 0 : d > 0) ? '#6ee7b7' : '#fda4af');
+      return `<tr><td>${label}</td><td>${va.toFixed(1)} ${unit}</td><td>${vb.toFixed(1)} ${unit}</td><td style="color:${color};font-weight:700;">${d >= 0 ? '+' : ''}${d.toFixed(1)} ${unit}</td></tr>`;
+    };
+    tbl.innerHTML = `<table class="cmp-table">
+      <thead><tr><th>Biomechanical Metric</th><th>Scenario A</th><th>Scenario B</th><th>Δ (B − A)</th></tr></thead>
+      <tbody>
+        ${dRow('Muscle Force', a.forceN, b.forceN, 'N')}
+        ${dRow('Joint Torque', a.torqueNm, b.torqueNm, 'N·m')}
+        ${dRow('Mechanical Power', a.powerW, b.powerW, 'W')}
+        ${dRow('Peak Tear Stress', a.peakStressKpa, b.peakStressKpa, 'kPa', true)}
+        ${dRow('Crack-Tip Kt', a.kt, b.kt, '×', true)}
+        ${dRow('Damaged Area', a.damagedPct, b.damagedPct, '%', true)}
+        ${dRow('Force Retention', a.retentionPct, b.retentionPct, '%')}
+        ${dRow('sEMG MDF', a.mdfHz, b.mdfHz, 'Hz')}
+        ${dRow('Heal Estimate', a.recoveryWeeks, b.recoveryWeeks, 'wks', true)}
+      </tbody>
+    </table>`;
+  }
+  el('compare-summary').textContent = buildClinicalSummary(a, b);
+}
+
+function openCompareModal() {
+  renderCompareModal();
+  el('compare-modal').style.display = 'flex';
+}
+
+el('btn-open-compare').addEventListener('click', openCompareModal);
+el('btn-open-compare-fe').addEventListener('click', openCompareModal);
+el('btn-close-compare').addEventListener('click', () => { el('compare-modal').style.display = 'none'; });
+el('btn-cap-a').addEventListener('click', () => { captureScenario('a'); el('btn-cap-a').textContent = 'Captured A ✓'; setTimeout(() => el('btn-cap-a').textContent = 'Capture A', 1000); });
+el('btn-cap-b').addEventListener('click', () => { captureScenario('b'); el('btn-cap-b').textContent = 'Captured B ✓'; setTimeout(() => el('btn-cap-b').textContent = 'Capture B', 1000); });
+el('btn-modal-cap-a').addEventListener('click', () => captureScenario('a'));
+el('btn-modal-cap-b').addEventListener('click', () => captureScenario('b'));
+el('btn-modal-swap').addEventListener('click', () => {
+  const tmp = state.compare.a;
+  state.compare.a = state.compare.b;
+  state.compare.b = tmp;
+  saveJson(COMPARE_KEY, state.compare);
+  renderCompareModal();
+});
+el('clinician-notes').addEventListener('input', (e) => {
+  state.compare.notes = e.target.value;
+  saveJson(COMPARE_KEY, state.compare);
+});
+
+const doExportJson = () => exportSessionJson({
+  subject: state.subject,
+  flex: state.flex,
+  pathology: state.pathology,
+  snapshots: state.snapshots,
+  compare: state.compare,
+  checkpoints: state.checkpoints,
+  angleChecks: state.angleChecks
+});
+el('btn-exp-json').addEventListener('click', doExportJson);
+el('btn-report-json').addEventListener('click', doExportJson);
+
+el('btn-imp-json').addEventListener('click', () => el('json-file-input').click());
+el('json-file-input').addEventListener('change', (e) => {
+  const file = e.target.files?.[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    try {
+      const data = JSON.parse(String(reader.result));
+      if (Array.isArray(data.snapshots)) {
+        state.snapshots = data.snapshots;
+        saveJson(SNAPSHOT_KEY, state.snapshots);
+        renderSnapshots();
+      }
+      if (data.compare) {
+        state.compare = data.compare;
+        saveJson(COMPARE_KEY, state.compare);
+      }
+      if (data.pathology) {
+        state.pathology = { ...state.pathology, ...data.pathology };
+        setFeMode(Boolean(state.pathology.enabled));
+      }
+      if (data.flex) {
+        state.flex = { ...state.flex, ...data.flex };
+        updateFlexodealUI();
+      }
+      if (Array.isArray(data.angleChecks)) {
+        state.angleChecks = data.angleChecks;
+        renderAngleChecks();
+      }
+      openCompareModal();
+    } catch {
+      el('btn-imp-json').textContent = 'Invalid JSON';
+      setTimeout(() => el('btn-imp-json').textContent = 'Import JSON', 1400);
+    }
+  };
+  reader.readAsText(file);
+  e.target.value = '';
+});
+
+el('btn-report-html').addEventListener('click', () => {
+  const html = buildClinicalReportHtml({
+    scenarioA: state.compare.a,
+    scenarioB: state.compare.b,
+    snapshots: state.snapshots,
+    checkpoints: state.checkpoints,
+    angleChecks: state.angleChecks,
+    notes: state.compare.notes
+  });
+  downloadTextFile(`kinesim_clinical_report_${new Date().toISOString().slice(0, 10)}.html`, html, 'text/html;charset=utf-8');
+});
+
+el('btn-report-print').addEventListener('click', () => {
+  window.print();
 });
 
 // Flexodeal Exports
@@ -605,11 +1022,92 @@ el('btn-copy-cli').addEventListener('click', () => {
   setTimeout(() => (el('btn-copy-cli').textContent = 'Copy CLI Command'), 1200);
 });
 
-// Reference Video controls
+// Reference Video + Live Webcam + AI-Free Digital Goniometer
 const vidBox = el('video-box');
 let currentVideoEl = null;
+let webcamStream = null;
+let lastGonioData = null;
+
+const goniometer = new VideoGoniometer(el('gonio-canvas'), (res) => {
+  lastGonioData = res;
+  el('gn-vid').textContent = `${res.measuredDeg}°`;
+  el('gn-rig').textContent = `${res.rigDeg}°`;
+  const diffEl = el('gn-diff');
+  diffEl.textContent = `${res.diff >= 0 ? '+' : ''}${res.diff}°`;
+  diffEl.style.color = res.statusColor;
+});
+
+function stopWebcam() {
+  if (webcamStream) {
+    webcamStream.getTracks().forEach((t) => t.stop());
+    webcamStream = null;
+  }
+  el('btn-webcam').textContent = 'Start Webcam';
+  el('btn-webcam').classList.remove('danger');
+}
+
+el('btn-webcam').addEventListener('click', async () => {
+  if (webcamStream) {
+    stopWebcam();
+    vidBox.innerHTML = 'Load a video, URL, or start live webcam';
+    currentVideoEl = null;
+    return;
+  }
+  try {
+    webcamStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' }, audio: false });
+    vidBox.innerHTML = '';
+    const v = document.createElement('video');
+    v.srcObject = webcamStream;
+    v.autoplay = true;
+    v.playsInline = true;
+    v.muted = true;
+    v.classList.toggle('mirrored', el('vid-mirror').checked);
+    vidBox.appendChild(v);
+    currentVideoEl = v;
+    el('btn-webcam').textContent = 'Stop Webcam';
+    el('btn-webcam').classList.add('danger');
+  } catch {
+    vidBox.textContent = 'Camera unavailable — load a local MP4/WebM or URL below.';
+  }
+});
+
+el('gonio-enable').addEventListener('change', (e) => {
+  const on = e.target.checked;
+  goniometer.setEnabled(on);
+  el('gonio-readout').style.display = on ? 'grid' : 'none';
+  el('btn-save-angle').style.display = on ? 'block' : 'none';
+});
+el('gonio-joint').addEventListener('change', (e) => {
+  goniometer.setJoint(e.target.value);
+});
+
+function renderAngleChecks() {
+  const box = el('angle-log-list');
+  if (!box) return;
+  box.innerHTML = state.angleChecks.map((a) => `
+    <div class="cp-item">
+      <span>${a.joint} (${a.phasePct}%)</span>
+      <span style="color:${Math.abs(a.diff) <= 6 ? '#6ee7b7' : (Math.abs(a.diff) <= 14 ? '#fde68a' : '#fda4af')}">Vid ${a.measuredDeg}° / Rig ${a.rigDeg}° (Δ${a.diff >= 0 ? '+' : ''}${a.diff}°)</span>
+    </div>
+  `).join('');
+}
+
+el('btn-save-angle').addEventListener('click', () => {
+  if (!lastGonioData) return;
+  const sel = el('gonio-joint');
+  state.angleChecks.unshift({
+    joint: sel.options[sel.selectedIndex].textContent,
+    measuredDeg: lastGonioData.measuredDeg,
+    rigDeg: lastGonioData.rigDeg,
+    diff: lastGonioData.diff,
+    phasePct: Math.round(state.phase * 100)
+  });
+  state.angleChecks = state.angleChecks.slice(0, 6);
+  renderAngleChecks();
+});
 
 function setVideoUrl(url) {
+  stopWebcam();
   vidBox.innerHTML = '';
   const ytMatch = url.match(/(?:youtu\.be\/|youtube\.com\/(?:watch\?v=|embed\/|shorts\/))([a-zA-Z0-9_-]{11})/);
   if (ytMatch) {
@@ -667,6 +1165,8 @@ el('ex-search').addEventListener('input', (e) => renderExerciseList(e.target.val
 (async () => {
   renderSnapshots();
   renderCheckpoints();
+  renderAngleChecks();
+  loadWorkoutPreset('rehab_iso');
   const loaded = await loadExercises();
   state.exercises = loaded.items;
   el('db-source').textContent = loaded.source;
@@ -699,13 +1199,32 @@ function animate(now) {
     fpsTimer = 0;
   }
 
-  if (state.autoAnimate && state.activeExercise) {
+  if (state.workout.active && state.workout.resting) {
+    tickWorkoutRest(state.workout, dt * state.speed);
+    state.subject.fatigue = state.workout.cumulativeFatigue;
+    el('sl-fatigue').value = Math.round(state.subject.fatigue * 100);
+    el('val-fatigue').textContent = `${Math.round(state.subject.fatigue * 100)}%`;
+    updateWorkoutUI();
+  } else if (state.autoAnimate && state.activeExercise) {
     const prevPhase = state.phase;
     state.phase = (state.phase + (dt * state.speed) / Math.max(state.subject.tempoSec, 0.8)) % 1;
     state.elapsedS += dt * state.speed;
     if (state.phase < prevPhase) {
       state.repCount += 1;
       el('rep-badge').textContent = `REP ${state.repCount}`;
+      if (state.workout.active) {
+        onWorkoutRepCompleted(state.workout, state.lastBio?.muscleForceN ?? 0, state.flex.maxStrain);
+        state.subject.fatigue = state.workout.cumulativeFatigue;
+        el('sl-fatigue').value = Math.round(state.subject.fatigue * 100);
+        el('val-fatigue').textContent = `${Math.round(state.subject.fatigue * 100)}%`;
+        if (el('wk-couple-dmg').checked && state.workout.tendonStrainIndex > 0.25) {
+          state.pathology.cycles += 1;
+          state.pathology.microTrauma = Math.min(1, state.pathology.microTrauma + 0.03);
+          el('sl-p-fat').value = state.pathology.microTrauma;
+          updateFlexodealUI();
+        }
+        updateWorkoutUI();
+      }
     }
     const animAngles = state.activeExercise.evaluate(state.phase);
     state.joints = { ...state.joints, ...animAngles };
@@ -733,7 +1252,13 @@ function animate(now) {
   }
   state.lastBio = bio;
 
-  // Apply multi-muscle heatmap + 3D pathology trauma alert overlay + joints + GRF vectors
+  // Compute real-time clinical ROM deficit & impingement zones
+  const rom = evaluateRomDeficit(state.joints, state.romRestriction);
+  state.lastRom = rom;
+
+  // Apply multi-muscle heatmap + 3D pathology trauma alert + ROM impingement halos + joints + GRF vectors
+  sceneMgr.rig.setDynamicFatigue(state.subject.fatigue, state.elapsedS);
+  sceneMgr.rig.setRomOverlay(rom, state.showRomHalos);
   sceneMgr.rig.setPathologyOverlay(
     state.pathology.enabled && state.pathology.type !== 'none',
     Math.max(state.pathology.severity, state.pathology.microTrauma * 0.7),
@@ -741,7 +1266,19 @@ function animate(now) {
   );
   sceneMgr.rig.applyActivationMap(bio.activationMap, state.flex.muscleName);
   sceneMgr.rig.applyJoints(state.joints, bio.grfRatio);
+  renderRomBars(rom);
+
+  // Sync interactive 3D volumetric FE tear mesh when visible
+  if (state.stageView === 'fe3d') {
+    sceneMgr.feMesh.rebuild(state.flex, state.pathology);
+    sceneMgr.feMesh.updateAnimation(state.phase, bio.primaryAct, state.elapsedS, bio.grfRatio);
+  }
   sceneMgr.render(dt);
+
+  // Sync AI-free goniometer overlay against live 3D rig joint angle
+  if (goniometer.enabled) {
+    goniometer.render(state.joints[goniometer.jointKey] || 0);
+  }
 
   // Update HUD & Telemetry Readouts
   const pBadge = el('phase-badge');
@@ -754,6 +1291,34 @@ function animate(now) {
   el('tel-grf').textContent = `${bio.grfRatio.toFixed(2)}×`;
   el('tel-alpha').textContent = `${bio.dynamicAlphaDeg.toFixed(1)}°`;
   el('tel-kcal').textContent = `${bio.metabolicRateKcalMin.toFixed(1)} kcal/m`;
+
+  // Update Peak Strain-Rate Tendon Avulsion Alarm inside Flexodeal Pathology card
+  if (state.pathology.enabled) {
+    const sr = computeStrainRateRisk({
+      flex: state.flex,
+      pathology: state.pathology,
+      phase: state.phase,
+      tempoSec: state.subject.tempoSec,
+      speed: state.speed,
+      contractionPhase: bio.contractionPhase,
+      loadKg: state.subject.loadKg
+    });
+    const alarmBox = el('strain-alarm-box');
+    const alarmBadge = el('strain-alarm-badge');
+    if (alarmBox && alarmBadge) {
+      const cls = sr.status.toLowerCase();
+      alarmBox.className = `strain-alarm-box ${cls}`;
+      alarmBadge.className = `alarm-pill ${cls}`;
+      alarmBadge.textContent = sr.alarmActive ? 'AVULSION ALARM' : sr.status;
+      el('sr-live').textContent = `${sr.liveRatePctS.toFixed(1)}%/s`;
+      el('sr-peak').textContent = `${sr.theoreticalPeakPctS.toFixed(1)}%/s`;
+      el('sr-limit').textContent = `${sr.thresholdPctS.toFixed(1)}%/s`;
+      const fillPct = Math.min(100, (sr.theoreticalPeakPctS / Math.max(1, sr.thresholdPctS * 1.35)) * 100);
+      el('sr-fill').style.width = `${fillPct.toFixed(0)}%`;
+      el('sr-thresh-mark').style.left = `${Math.min(92, (1 / 1.35) * 100).toFixed(0)}%`;
+      el('sr-note').textContent = sr.note;
+    }
+  }
 
   // Sample oscilloscope buffer at ~30 Hz
   sampleTimer += dt;
@@ -795,6 +1360,7 @@ function animate(now) {
       contractionPhase: bio.contractionPhase,
       elapsedS: state.elapsedS
     });
+    state.lastSpectrum = spectrum;
     mountEmgSpectrum(el('emg-spectrum-root'), spectrum);
   }
 }

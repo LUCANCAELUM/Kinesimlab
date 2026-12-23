@@ -12,12 +12,12 @@ const _tmpV2 = new THREE.Vector3();
  * - Built-in uv2 for crevice aoMap and computeTangents() for crisp Sobel normal maps
  */
 function createSculptedMuscleGeometry(length, radiusMax, {
-  radialSegs = 28,
-  heightSegs = 22,
+  radialSegs = 36,
+  heightSegs = 28,
   bellyOffset = 0.52,
   endRatio = 0.14,
   fascicleCount = 9,
-  fascicleDepth = 0.065,
+  fascicleDepth = 0.072,
   bendX = 0,
   bendZ = 0,
   flatZ = 1.0,
@@ -30,7 +30,7 @@ function createSculptedMuscleGeometry(length, radiusMax, {
     const warped = t < bellyOffset
       ? (t / bellyOffset) * 0.5
       : 0.5 + ((t - bellyOffset) / (1 - bellyOffset)) * 0.5;
-    const taper = Math.pow(Math.sin(warped * Math.PI), 0.72);
+    const taper = Math.pow(Math.sin(warped * Math.PI), 0.70);
     const r = Math.max(radiusMax * endRatio, radiusMax * taper);
     pts.push(new THREE.Vector2(r, y));
   }
@@ -48,10 +48,11 @@ function createSculptedMuscleGeometry(length, radiusMax, {
     const envelope = Math.sin(t * Math.PI); // 0 at tendons, 1 at belly center
     const angle = Math.atan2(z, x) + t * twist;
 
-    // Physical 3D longitudinal fascicle bundle ridges
-    const ridge = Math.abs(Math.sin(angle * fascicleCount * 0.5));
-    const micro = 0.02 * Math.sin(angle * fascicleCount * 1.5 + t * 2.0);
-    const disp = 1.0 + (ridge * fascicleDepth + micro) * Math.pow(envelope, 0.75);
+    // Sharper rounded fascicle bundle domes separated by crisp deep inter-bundle canyons
+    const rawWave = Math.abs(Math.sin(angle * fascicleCount * 0.5));
+    const ridge = Math.pow(rawWave, 0.72);
+    const micro = 0.022 * Math.sin(angle * fascicleCount * 1.5 + t * 2.4);
+    const disp = 1.0 + (ridge * fascicleDepth + micro) * Math.pow(envelope, 0.72);
 
     x *= disp;
     z *= disp * flatZ;
@@ -93,24 +94,30 @@ function createRibArchGeometry(rx, rz, drop, radius = 0.0085, side = 1) {
 }
 
 /**
- * Injects subtle biological Fresnel subsurface scattering (arterial red-orange rim warmth)
- * directly into MeshPhysicalMaterial while keeping full PBR lighting, normal maps & shadows.
+ * Dual-lobe biological Fresnel subsurface scattering + wet arterial wrap-glow shader
+ * directly injected into MeshPhysicalMaterial while preserving PBR normals & shadows.
  */
 function enhanceBiologicalMaterial(mat) {
   mat.onBeforeCompile = (shader) => {
     shader.fragmentShader = shader.fragmentShader.replace(
       '#include <dithering_fragment>',
       `
-      // Subtle living-tissue Fresnel subsurface scattering rim
-      vec3 sssViewDir = normalize(vViewPosition);
-      float sssFresnel = pow(1.0 - max(dot(normalize(normal), sssViewDir), 0.0), 2.8);
-      vec3 sssTint = vec3(0.42, 0.065, 0.045);
-      gl_FragColor.rgb += sssTint * sssFresnel * 0.42;
+      // Multi-lobe living-tissue Fresnel subsurface scattering (arterial crimson + deep amber edge)
+      vec3 sssV = normalize(vViewPosition);
+      vec3 sssN = normalize(normal);
+      float ndv = max(dot(sssN, sssV), 0.0);
+      float sssBroad = pow(1.0 - ndv, 2.2);
+      float sssTight = pow(1.0 - ndv, 4.4);
+      vec3 sssDeep = vec3(0.46, 0.045, 0.032) * sssBroad * 0.34;
+      vec3 sssWarm = vec3(0.95, 0.24, 0.12) * sssTight * 0.32;
+      // Subtle translucent backlight warmth along side/upper fascicle crests
+      float backWarm = clamp(0.5 + 0.5 * sssN.y, 0.0, 1.0) * pow(1.0 - ndv, 2.6);
+      gl_FragColor.rgb += sssDeep + sssWarm + vec3(0.28, 0.05, 0.04) * backWarm * 0.18;
       #include <dithering_fragment>
       `
     );
   };
-  mat.customProgramCacheKey = () => 'kinesim-bio-sss-v1';
+  mat.customProgramCacheKey = () => 'kinesim-bio-sss-v2';
   return mat;
 }
 
@@ -143,6 +150,18 @@ function sampleHeatmapColor(t, mode) {
       return [0.96, 0.84 - 0.66 * k, 0.10 + 0.25 * k];
     }
   }
+  if (mode === 'rom') {
+    if (v < 0.34) {
+      const k = v / 0.34;
+      return [0.06 + 0.14 * k, 0.48 + 0.24 * k, 0.42 - 0.14 * k];
+    } else if (v < 0.66) {
+      const k = (v - 0.34) / 0.32;
+      return [0.20 + 0.78 * k, 0.72 + 0.04 * k, 0.28 - 0.22 * k];
+    } else {
+      const k = (v - 0.66) / 0.34;
+      return [0.98, 0.76 - 0.68 * k, 0.06 + 0.38 * k];
+    }
+  }
   return [0.80 * v, 0.14 * v, 0.05 * v];
 }
 
@@ -152,9 +171,12 @@ export class HumanMuscleRig {
     this.muscles = new Map();
     this.bones = [];
     this.tendons = [];
+    this.fasciaMeshes = [];
+    this.skinMeshes = [];
     this.joints = {};
     this.props = {};
     this.xRayMode = false;
+    this.dissectionLevel = 3.0; // 0=Bone, 1=Deep, 2=Superficial, 3=Fascia/Tendon, 4=Skin
     this.visualMode = 'anatomical';
     this.selectedMuscleName = 'Biceps Brachii';
     this.hoveredMuscleName = null;
@@ -162,41 +184,62 @@ export class HumanMuscleRig {
     this.showEquipment = true;
     this.currentActivations = new Map();
     this.pathologyOverlay = null;
+    this.romData = null;
+    this.showRomHalos = false;
+    this.romHalos = new Map();
+    this.dynamicFatigue = 0;
+    this.elapsedS = 0;
+    this.lastForceRatio = 1.0;
 
     const muscleTex = createMuscleFiberTextures(maxAnisotropy);
     const boneTex = createBoneTextures(maxAnisotropy);
     const tendonTex = createTendonTextures(maxAnisotropy);
 
-    // Hyper-realistic wet glistening striated muscle physical material + SSS
+    // Hyper-realistic wet glistening striated muscle physical material + dual-lobe SSS
     this.baseMuscleMat = enhanceBiologicalMaterial(new THREE.MeshPhysicalMaterial({
       map: muscleTex.map,
       normalMap: muscleTex.normalMap,
-      normalScale: new THREE.Vector2(1.45, 1.45),
+      normalScale: new THREE.Vector2(1.85, 1.85),
+      clearcoatNormalMap: muscleTex.clearcoatNormalMap,
+      clearcoatNormalScale: new THREE.Vector2(0.85, 0.85),
       roughnessMap: muscleTex.roughnessMap,
       aoMap: muscleTex.aoMap,
-      aoMapIntensity: 0.72,
-      roughness: 0.32,
-      metalness: 0.03,
-      clearcoat: 0.68,
-      clearcoatRoughness: 0.22,
-      sheen: 0.48,
-      sheenRoughness: 0.38,
-      sheenColor: new THREE.Color('#ffa096'),
-      envMapIntensity: 1.05
+      aoMapIntensity: 0.94,
+      roughness: 0.30,
+      metalness: 0.04,
+      clearcoat: 0.78,
+      clearcoatRoughness: 0.18,
+      sheen: 0.56,
+      sheenRoughness: 0.32,
+      sheenColor: new THREE.Color('#ffaca0'),
+      envMapIntensity: 1.24
     }));
+
+    // Subtle venous blue-indigo superficial vessel material (cephalic & saphenous veins)
+    this.veinMat = new THREE.MeshPhysicalMaterial({
+      color: 0x26395c,
+      roughness: 0.24,
+      metalness: 0.05,
+      clearcoat: 0.65,
+      clearcoatRoughness: 0.2,
+      emissive: 0x0b162e,
+      emissiveIntensity: 0.25
+    });
 
     // Pearlescent fibrous collagen tendon / aponeurosis fascia
     this.tendonMat = new THREE.MeshPhysicalMaterial({
       map: tendonTex.map,
       normalMap: tendonTex.normalMap,
-      normalScale: new THREE.Vector2(0.85, 0.85),
-      color: 0xf0e7d6,
-      roughness: 0.28,
+      normalScale: new THREE.Vector2(1.05, 1.05),
+      color: 0xf4ecde,
+      roughness: 0.24,
       metalness: 0.05,
-      clearcoat: 0.48,
-      clearcoatRoughness: 0.24,
-      sheen: 0.55,
-      sheenColor: new THREE.Color('#fff7eb')
+      clearcoat: 0.62,
+      clearcoatRoughness: 0.16,
+      sheen: 0.65,
+      sheenRoughness: 0.26,
+      sheenColor: new THREE.Color('#fff9f0'),
+      envMapIntensity: 1.18
     });
 
     // Translucent fascia sheet (linea alba, IT band, thoracolumbar diamond)
@@ -253,9 +296,97 @@ export class HumanMuscleRig {
       metalness: 0.06
     });
 
+    // Translucent clinical dermis envelope (visible when dissection > 3.0)
+    this.skinMat = new THREE.MeshPhysicalMaterial({
+      color: 0xe6c3ab,
+      roughness: 0.44,
+      metalness: 0.02,
+      clearcoat: 0.14,
+      transparent: true,
+      opacity: 0.0,
+      depthWrite: false,
+      side: THREE.FrontSide
+    });
+
     this._buildSkeletonAndMuscles();
+    this._buildSkinEnvelope();
+    this._buildRomHalos();
     this._buildProps();
     this._buildForceVectors();
+    this.setDissectionLevel(3.0);
+  }
+
+  _buildRomHalos() {
+    const specs = [
+      { key: 'shoulderR', radius: 0.095 },
+      { key: 'shoulderL', radius: 0.095 },
+      { key: 'elbowR', radius: 0.065 },
+      { key: 'elbowL', radius: 0.065 },
+      { key: 'hipR', radius: 0.105 },
+      { key: 'hipL', radius: 0.105 },
+      { key: 'kneeR', radius: 0.082 },
+      { key: 'kneeL', radius: 0.082 },
+      { key: 'spine', radius: 0.125, offset: [0, 0.08, 0] }
+    ];
+    specs.forEach(({ key, radius, offset }) => {
+      const joint = this.joints[key];
+      if (!joint) return;
+      const mat = new THREE.MeshBasicMaterial({
+        color: 0x10b981,
+        transparent: true,
+        opacity: 0.0,
+        depthWrite: false,
+        side: THREE.DoubleSide
+      });
+      const sphere = new THREE.Mesh(new THREE.SphereGeometry(radius, 20, 16), mat);
+      const ring = new THREE.Mesh(
+        new THREE.TorusGeometry(radius * 1.18, 0.0055, 8, 32),
+        new THREE.MeshBasicMaterial({ color: 0x10b981, transparent: true, opacity: 0.0, depthWrite: false })
+      );
+      ring.rotation.x = Math.PI / 2;
+      const group = new THREE.Group();
+      if (offset) group.position.set(offset[0], offset[1], offset[2]);
+      group.visible = false;
+      group.renderOrder = 14;
+      group.add(sphere, ring);
+      joint.add(group);
+      this.romHalos.set(key, { group, sphere, ring });
+    });
+  }
+
+  setRomOverlay(romData, showHalos = false) {
+    this.romData = romData;
+    this.showRomHalos = showHalos;
+    const active = (this.visualMode === 'rom' || showHalos) && romData?.jointScores;
+    this.romHalos.forEach((entry, key) => {
+      const info = active ? romData.jointScores[key] : null;
+      if (!info) {
+        entry.group.visible = false;
+        return;
+      }
+      const d = info.deficit;
+      // Show mild halo in full ROM mode; show only caution/impingement when used as overlay
+      if (!this.showRomHalos && this.visualMode === 'rom' && d < 0.05) {
+        entry.group.visible = false;
+        return;
+      }
+      if (this.visualMode !== 'rom' && this.showRomHalos && d < 0.30) {
+        entry.group.visible = false;
+        return;
+      }
+      entry.group.visible = true;
+      const [r, g, b] = sampleHeatmapColor(d, 'rom');
+      const pulse = info.status === 'IMPINGEMENT'
+        ? 0.55 + 0.45 * Math.sin(this.elapsedS * 8.5)
+        : (info.status === 'CAUTION' ? 0.8 + 0.2 * Math.sin(this.elapsedS * 4.0) : 1.0);
+      const scale = 0.92 + d * 0.26 + (info.status === 'IMPINGEMENT' ? pulse * 0.14 : 0);
+      entry.group.scale.setScalar(scale);
+      entry.sphere.material.color.setRGB(r, g, b);
+      entry.sphere.material.opacity = (0.12 + d * 0.34) * (info.status === 'IMPINGEMENT' ? (0.65 + 0.35 * pulse) : 1);
+      entry.ring.material.color.setRGB(r, g, b);
+      entry.ring.material.opacity = (0.28 + d * 0.65) * pulse;
+      entry.ring.rotation.z = this.elapsedS * (0.6 + d * 2.2);
+    });
   }
 
   _addMuscle(name, parent, length, radius, pos, rot = [0, 0, 0], scale = [1, 1, 1], opts = {}) {
@@ -271,9 +402,17 @@ export class HumanMuscleRig {
     mesh.scale.set(scale[0], scale[1], scale[2]);
     mesh.castShadow = true;
     mesh.receiveShadow = true;
+    const deepNames = new Set([
+      'Erector Spinae',
+      'Serratus Anterior',
+      'Sternocleidomastoid'
+    ]);
+    const isDeep = Boolean(opts.deep) || deepNames.has(name) || (opts.bellyOffset === 0.48 && name === 'Biceps Brachii') || (name === 'Gastrocnemius' && opts.bellyOffset === 0.56) || (name === 'Hamstrings' && length === 0.305);
+
     mesh.userData = {
       type: 'muscle',
       muscleName: name,
+      layer: isDeep ? 'deep' : 'superficial',
       baseScale: mesh.scale.clone(),
       basePos: mesh.position.clone()
     };
@@ -285,14 +424,20 @@ export class HumanMuscleRig {
   }
 
   _addTendon(parent, geom, pos, rot = [0, 0, 0], scale = [1, 1, 1], mat = this.tendonMat) {
-    const mesh = new THREE.Mesh(geom, mat);
+    const tMat = mat.clone();
+    const mesh = new THREE.Mesh(geom, tMat);
     mesh.position.set(pos[0], pos[1], pos[2]);
     mesh.rotation.set(rot[0], rot[1], rot[2]);
     mesh.scale.set(scale[0], scale[1], scale[2]);
     mesh.castShadow = true;
     mesh.receiveShadow = true;
+    mesh.userData = {
+      baseScale: mesh.scale.clone(),
+      isFascia: mat === this.fasciaMat
+    };
     parent.add(mesh);
     this.tendons.push(mesh);
+    if (mat === this.fasciaMat) this.fasciaMeshes.push(mesh);
     return mesh;
   }
 
@@ -457,13 +602,17 @@ export class HumanMuscleRig {
     this._addBone(headPivot, new THREE.SphereGeometry(0.056, 20, 16), [0, 0.108, 0.048], [0.12, 0, 0], [1.05, 0.82, 0.92]);
     this._addBone(headPivot, new THREE.CapsuleGeometry(0.032, 0.042, 8, 16), [0, 0.078, 0.054], [0.35, 0, 0], [1.18, 1.0, 0.98]);
 
-    // Deep orbital sockets + muscular head cap (temporalis/frontalis/masseter)
+    // Deep orbital sockets + museum-grade polished sclera globes & muscular head cap
     const socketMat = new THREE.MeshStandardMaterial({ color: 0x090e17, roughness: 0.92, metalness: 0.05 });
+    const scleraMat = new THREE.MeshPhysicalMaterial({ color: 0xdfd8cc, roughness: 0.12, metalness: 0.04, clearcoat: 0.95, clearcoatRoughness: 0.08 });
     [-1, 1].forEach((s) => {
-      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.020, 14, 12), socketMat);
+      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.020, 16, 14), socketMat);
       eye.position.set(s * 0.031, 0.150, 0.082);
       eye.scale.set(1.12, 0.82, 0.52);
       headPivot.add(eye);
+      const globe = new THREE.Mesh(new THREE.SphereGeometry(0.0115, 14, 12), scleraMat);
+      globe.position.set(s * 0.030, 0.149, 0.088);
+      headPivot.add(globe);
       // Zygomatic cheekbone arch
       this._addBone(headPivot, new THREE.CapsuleGeometry(0.010, 0.048, 6, 10), [s * 0.056, 0.126, 0.062], [0.1, s * 0.45, Math.PI / 2 - s * 0.12]);
       // Masseter jaw muscle
@@ -503,6 +652,17 @@ export class HumanMuscleRig {
       this._addMuscle('Biceps Brachii', shoulder, 0.135, 0.026, [s * 0.026, -0.228, 0.014], [0.06, 0, -s * 0.08], [0.85, 1.0, 0.90], { bellyOffset: 0.48, fascicleCount: 7, fascicleDepth: 0.08 }); // Brachialis
       // Distal Biceps Tendon + Bicipital Aponeurosis
       this._addTendon(shoulder, new THREE.CapsuleGeometry(0.0075, 0.056, 6, 10), [0, -0.268, 0.024]);
+      // Superficial Cephalic Vein tracing along lateral deltopectoral groove & biceps
+      const cephCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(s * 0.022, -0.04, 0.042),
+        new THREE.Vector3(s * 0.034, -0.13, 0.054),
+        new THREE.Vector3(s * 0.028, -0.21, 0.048),
+        new THREE.Vector3(s * 0.016, -0.28, 0.034)
+      ]);
+      const cephVein = new THREE.Mesh(new THREE.TubeGeometry(cephCurve, 18, 0.0024, 6, false), this.veinMat);
+      shoulder.add(cephVein);
+      this.tendons.push(cephVein);
+      cephVein.userData = { baseScale: cephVein.scale.clone(), isFascia: true, isVein: true };
 
       // Triceps Brachii: Horseshoe (Long, Lateral, Medial heads) + broad flat distal tendon
       this._addMuscle('Triceps Brachii', shoulder, 0.228, 0.030, [-s * 0.014, -0.145, -0.036], [0, 0, s * 0.04], [0.92, 1.0, 0.95], { bellyOffset: 0.56, fascicleCount: 9, fascicleDepth: 0.088, bendZ: -0.012 });
@@ -572,6 +732,17 @@ export class HumanMuscleRig {
       this._addTendon(hip, new THREE.CapsuleGeometry(0.015, 0.34, 6, 10), [s * 0.076, -0.228, 0.006], [0, 0, -s * 0.03], [0.42, 1.0, 1.35], this.fasciaMat);
       // Quadriceps distal tendon over knee
       this._addTendon(hip, new THREE.CapsuleGeometry(0.018, 0.056, 6, 10), [0, -0.398, 0.040], [0, 0, 0], [1.18, 1.0, 0.56]);
+      // Superficial Great Saphenous Vein tracing down anteromedial thigh toward knee
+      const saphThighCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(-s * 0.032, -0.05, 0.044),
+        new THREE.Vector3(-s * 0.052, -0.17, 0.048),
+        new THREE.Vector3(-s * 0.056, -0.29, 0.036),
+        new THREE.Vector3(-s * 0.042, -0.40, 0.022)
+      ]);
+      const saphThighVein = new THREE.Mesh(new THREE.TubeGeometry(saphThighCurve, 18, 0.0028, 6, false), this.veinMat);
+      hip.add(saphThighVein);
+      this.tendons.push(saphThighVein);
+      saphThighVein.userData = { baseScale: saphThighVein.scale.clone(), isFascia: true, isVein: true };
 
       // Hamstrings: Biceps Femoris + Semitendinosus + Semimembranosus
       this._addMuscle('Hamstrings', hip, 0.35, 0.039, [s * 0.030, -0.205, -0.044], [0, 0, s * 0.04], [0.94, 1.0, 0.92], { bellyOffset: 0.52, fascicleCount: 9, fascicleDepth: 0.09, bendZ: -0.014 });
@@ -598,6 +769,17 @@ export class HumanMuscleRig {
       this._addMuscle('Gastrocnemius', knee, 0.245, 0.034, [0, -0.225, -0.032], [0, 0, 0], [1.08, 1.0, 0.85], { bellyOffset: 0.56, fascicleCount: 8, fascicleDepth: 0.075 }); // Deep Soleus flare
       // Thick tapered Calcaneal (Achilles) Tendon!
       this._addTendon(knee, new THREE.CylinderGeometry(0.018, 0.011, 0.175, 12), [0, -0.328, -0.036], [0, 0, 0], [0.95, 1.0, 0.82]);
+      // Lower-leg Great Saphenous Vein tracing along medial calf border
+      const saphCalfCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(-s * 0.038, -0.03, 0.014),
+        new THREE.Vector3(-s * 0.044, -0.14, 0.006),
+        new THREE.Vector3(-s * 0.032, -0.26, 0.004),
+        new THREE.Vector3(-s * 0.020, -0.37, 0.010)
+      ]);
+      const saphCalfVein = new THREE.Mesh(new THREE.TubeGeometry(saphCalfCurve, 16, 0.0023, 6, false), this.veinMat);
+      knee.add(saphCalfVein);
+      this.tendons.push(saphCalfVein);
+      saphCalfVein.userData = { baseScale: saphCalfVein.scale.clone(), isFascia: true, isVein: true };
 
       // Tibialis Anterior + Peroneus Longus lateral shin ridge
       this._addMuscle('Tibialis Anterior', knee, 0.265, 0.026, [s * 0.015, -0.178, 0.028], [0, 0, -s * 0.04], [0.88, 1.0, 0.84], { bellyOffset: 0.66, fascicleCount: 8, fascicleDepth: 0.085 });
@@ -620,6 +802,35 @@ export class HumanMuscleRig {
     };
     buildLeg('R');
     buildLeg('L');
+  }
+
+  _buildSkinEnvelope() {
+    const addSkin = (parent, geo, pos, rot = [0, 0, 0], scale = [1, 1, 1]) => {
+      const m = new THREE.Mesh(geo, this.skinMat);
+      m.position.set(pos[0], pos[1], pos[2]);
+      m.rotation.set(rot[0], rot[1], rot[2]);
+      m.scale.set(scale[0], scale[1], scale[2]);
+      m.visible = false;
+      m.renderOrder = 10;
+      parent.add(m);
+      this.skinMeshes.push(m);
+      return m;
+    };
+
+    const { pelvis, spine, ribcage, head } = this.joints;
+    addSkin(pelvis, new THREE.CapsuleGeometry(0.145, 0.08, 10, 20), [0, 0.0, -0.015], [0, 0, Math.PI / 2], [0.85, 1.0, 0.88]);
+    addSkin(spine, new THREE.CapsuleGeometry(0.155, 0.25, 10, 20), [0, 0.16, 0.004], [0, 0, 0], [1.05, 1.0, 0.78]);
+    addSkin(ribcage, new THREE.CapsuleGeometry(0.188, 0.16, 10, 24), [0, 0.06, 0.005], [0, 0, 0], [1.14, 1.0, 0.76]);
+    addSkin(head, new THREE.SphereGeometry(0.118, 24, 20), [0, 0.15, 0.008], [0, 0, 0], [0.88, 1.12, 0.98]);
+    addSkin(head, new THREE.CylinderGeometry(0.056, 0.068, 0.105, 14), [0, 0.04, 0.005]);
+
+    ['R', 'L'].forEach((side) => {
+      const s = side === 'R' ? 1 : -1;
+      addSkin(this.joints[`shoulder${side}`], new THREE.CapsuleGeometry(0.060, 0.24, 8, 16), [s * 0.008, -0.14, 0]);
+      addSkin(this.joints[`elbow${side}`], new THREE.CapsuleGeometry(0.044, 0.21, 8, 14), [0, -0.13, 0]);
+      addSkin(this.joints[`hip${side}`], new THREE.CapsuleGeometry(0.092, 0.34, 8, 18), [0, -0.21, 0]);
+      addSkin(this.joints[`knee${side}`], new THREE.CapsuleGeometry(0.064, 0.33, 8, 16), [0, -0.20, -0.008]);
+    });
   }
 
   _buildDumbbell() {
@@ -754,13 +965,62 @@ export class HumanMuscleRig {
 
   setXRay(enabled) {
     this.xRayMode = enabled;
+    if (enabled) {
+      this._applyLayerVisibility();
+    } else {
+      this._applyLayerVisibility();
+    }
+  }
+
+  /**
+   * Smooth anatomical layer dissection control:
+   * 0.0 = Skeletal Bone only
+   * 1.0 = Deep Muscles + Bone
+   * 2.0 = Superficial Muscles + Deep + Bone
+   * 3.0 = Fascia & Tendons + Full Écorché (default)
+   * 4.0 = Translucent Skin Dermis Envelope
+   */
+  setDissectionLevel(level = 3.0) {
+    this.dissectionLevel = Math.max(0, Math.min(4, level));
+    this._applyLayerVisibility();
+  }
+
+  _applyLayerVisibility() {
+    const lv = this.dissectionLevel;
+    const deepOpacity = Math.max(0, Math.min(1, lv));
+    const supOpacity = Math.max(0, Math.min(1, lv - 1));
+    const tendonOpacity = Math.max(0, Math.min(1, (lv - 2) * 1.15));
+    const fasciaOpacity = Math.max(0, Math.min(0.88, (lv - 2.1) * 0.95));
+    const skinOpacity = Math.max(0, Math.min(0.58, (lv - 3.0) * 0.58));
+
     this.muscles.forEach((meshes) => {
       meshes.forEach((m) => {
-        m.material.transparent = enabled;
-        m.material.opacity = enabled ? 0.19 : 1.0;
-        m.material.depthWrite = !enabled;
+        const layerOp = m.userData.layer === 'deep' ? deepOpacity : supOpacity;
+        const targetOp = this.xRayMode ? Math.min(0.19, layerOp * 0.22) : layerOp;
+        m.visible = targetOp > 0.02;
+        m.material.transparent = targetOp < 0.98;
+        m.material.opacity = targetOp;
+        m.material.depthWrite = targetOp >= 0.92;
       });
     });
+
+    this.tendons.forEach((t) => {
+      const targetOp = t.userData.isFascia ? fasciaOpacity : Math.max(0.15 * deepOpacity, tendonOpacity);
+      t.visible = targetOp > 0.03;
+      t.material.transparent = targetOp < 0.98;
+      t.material.opacity = targetOp;
+      t.material.depthWrite = targetOp >= 0.9;
+    });
+
+    this.skinMat.opacity = this.xRayMode ? skinOpacity * 0.45 : skinOpacity;
+    this.skinMeshes.forEach((sm) => {
+      sm.visible = skinOpacity > 0.02;
+    });
+  }
+
+  setDynamicFatigue(fatigue = 0, elapsedS = 0) {
+    this.dynamicFatigue = Math.max(0, Math.min(1, fatigue));
+    this.elapsedS = elapsedS;
   }
 
   setHoveredMuscle(name) {
@@ -782,16 +1042,23 @@ export class HumanMuscleRig {
     const hovLower = (this.hoveredMuscleName || '').toLowerCase();
     const pOver = this.pathologyOverlay;
 
+    let maxAct = 0;
     this.muscles.forEach((meshes, mName) => {
       const mLower = mName.toLowerCase();
       let act = 0;
       map.forEach((v, k) => {
         if (k.toLowerCase() === mLower) act = Math.max(act, v);
       });
+      if (act > maxAct) maxAct = act;
       const isSelected = mLower === selLower;
       const isHovered = mLower === hovLower;
       const isInjured = isSelected && pOver?.active && pOver.severity > 0.01;
       const injPulse = isInjured ? (0.55 + 0.45 * Math.sin(pOver.pulsePhase * Math.PI * 4)) * pOver.severity : 0;
+
+      // Subtle neuromuscular tremor jitter when fatigued under load
+      const tremor = (this.dynamicFatigue > 0.5 && act > 0.35)
+        ? Math.sin(this.elapsedS * 44 + mName.length * 3.1) * 0.008 * (this.dynamicFatigue - 0.5) * 2 * act
+        : 0;
 
       meshes.forEach((m) => {
         const base = m.userData.baseScale;
@@ -810,6 +1077,13 @@ export class HumanMuscleRig {
           m.material.emissiveIntensity = act > 0.02
             ? (0.28 + act * 0.92 + (isSelected ? 0.22 : 0))
             : (isHovered ? 0.42 : (isSelected ? 0.36 : 0));
+        } else if (this.visualMode === 'rom') {
+          const romVal = this.romData?.muscleScores?.[mName] ?? 0;
+          const [r, g, b] = sampleHeatmapColor(romVal, 'rom');
+          const impPulse = romVal >= 0.66 ? (0.72 + 0.28 * Math.sin(this.elapsedS * 8.0)) : 1.0;
+          m.material.color.setRGB(0.28 + r * 0.72, 0.28 + g * 0.72, 0.28 + b * 0.72);
+          m.material.emissive.setRGB(r * (0.24 + romVal * 0.76), g * (0.24 + romVal * 0.76), b * (0.24 + romVal * 0.76));
+          m.material.emissiveIntensity = (0.35 + romVal * 1.15 + (isSelected ? 0.22 : 0) + (isHovered ? 0.18 : 0)) * impPulse;
         } else {
           const [r, g, b] = sampleHeatmapColor(act, this.visualMode);
           m.material.color.setRGB(0.28 + r * 0.72, 0.28 + g * 0.72, 0.28 + b * 0.72);
@@ -817,11 +1091,32 @@ export class HumanMuscleRig {
           m.material.emissiveIntensity = 0.52 + act * 0.85 + (isSelected ? 0.32 : 0) + (isHovered ? 0.2 : 0);
         }
 
+        // Incompressible Poisson dynamic muscle bulge (volume preservation)
         const lossFactor = isInjured ? Math.max(0.45, 1.0 - pOver.severity * 0.45) : 1.0;
-        const bulge = 1.0 + act * 0.155 * lossFactor;
-        const shorten = 1.0 - act * 0.038 * lossFactor;
+        const shorten = 1.0 - act * 0.068 * lossFactor + tremor * 0.4;
+        const bulge = (1.0 / Math.sqrt(Math.max(0.82, shorten))) * (1.0 + act * 0.14 * lossFactor) + tremor;
         m.scale.set(base.x * bulge, base.y * shorten, base.z * bulge);
       });
+    });
+
+    // Dynamic tendon tension elongation & amber stress sheen
+    const tensionNorm = Math.min(1, maxAct * 0.72 + Math.max(0, this.lastForceRatio - 1.0) * 0.45);
+    this.tendons.forEach((t) => {
+      if (!t.visible) return;
+      const b = t.userData.baseScale;
+      if (b) {
+        const stretchY = 1.0 + tensionNorm * 0.036;
+        const tautXZ = 1.0 - tensionNorm * 0.03;
+        t.scale.set(b.x * tautXZ, b.y * stretchY, b.z * tautXZ);
+      }
+      if (t.userData.isVein) return;
+      if (tensionNorm > 0.22 && !t.userData.isFascia) {
+        t.material.emissive.setRGB(0.95 * tensionNorm * 0.28, 0.45 * tensionNorm * 0.22, 0.08);
+        t.material.emissiveIntensity = 0.25 + tensionNorm * 0.48;
+      } else {
+        t.material.emissive.setRGB(0, 0, 0);
+        t.material.emissiveIntensity = 0;
+      }
     });
   }
 
@@ -830,6 +1125,7 @@ export class HumanMuscleRig {
   }
 
   applyJoints(angles, forceRatio = 1.0) {
+    this.lastForceRatio = forceRatio;
     const deg = Math.PI / 180;
     if (angles.shoulderR !== undefined) this.joints.shoulderR.rotation.x = -angles.shoulderR * deg;
     if (angles.shoulderL !== undefined) this.joints.shoulderL.rotation.x = -angles.shoulderL * deg;

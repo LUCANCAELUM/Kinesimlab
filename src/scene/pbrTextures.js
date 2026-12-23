@@ -108,7 +108,7 @@ export function createMuscleFiberTextures(maxAnisotropy = 8) {
   oCtx.fillStyle = '#e8e8e8';
   oCtx.fillRect(0, 0, size, size);
 
-  // Macro fascicle ridges (18 bold plump rounded muscle bundles across circumference)
+  // Macro fascicle ridges (18 bold plump rounded bundles + 3 sub-lobes each!)
   const macroBundles = 18;
   for (let i = 0; i < macroBundles; i++) {
     const u0 = i / macroBundles;
@@ -116,32 +116,43 @@ export function createMuscleFiberTextures(maxAnisotropy = 8) {
     const bw = size / macroBundles;
 
     const gH = hCtx.createLinearGradient(xCenter - bw * 0.5, 0, xCenter + bw * 0.5, 0);
-    gH.addColorStop(0.0, '#181818');
-    gH.addColorStop(0.18, '#7c7c7c');
-    gH.addColorStop(0.5, '#f2f2f2');
-    gH.addColorStop(0.82, '#7c7c7c');
-    gH.addColorStop(1.0, '#181818');
+    gH.addColorStop(0.0, '#0c0c0c');
+    gH.addColorStop(0.12, '#626262');
+    gH.addColorStop(0.28, '#dcdcdc');
+    gH.addColorStop(0.42, '#a4a4a4'); // subtle sub-fascicle dimple
+    gH.addColorStop(0.54, '#fcfcfc');
+    gH.addColorStop(0.68, '#b8b8b8');
+    gH.addColorStop(0.84, '#6e6e6e');
+    gH.addColorStop(1.0, '#0c0c0c');
     hCtx.fillStyle = gH;
-    hCtx.globalAlpha = 0.72;
+    hCtx.globalAlpha = 0.84;
     hCtx.fillRect(xCenter - bw * 0.5, 0, bw, size);
 
     const gA = aCtx.createLinearGradient(xCenter - bw * 0.5, 0, xCenter + bw * 0.5, 0);
-    gA.addColorStop(0.0, 'rgba(34, 3, 6, 0.55)');
-    gA.addColorStop(0.18, 'rgba(175, 42, 46, 0.08)');
-    gA.addColorStop(0.5, 'rgba(218, 68, 62, 0.22)');
-    gA.addColorStop(0.82, 'rgba(165, 36, 40, 0.08)');
-    gA.addColorStop(1.0, 'rgba(34, 3, 6, 0.55)');
+    gA.addColorStop(0.0, 'rgba(22, 2, 5, 0.72)');
+    gA.addColorStop(0.16, 'rgba(170, 38, 42, 0.08)');
+    gA.addColorStop(0.5, 'rgba(232, 78, 68, 0.28)');
+    gA.addColorStop(0.84, 'rgba(155, 32, 36, 0.08)');
+    gA.addColorStop(1.0, 'rgba(22, 2, 5, 0.72)');
     aCtx.fillStyle = gA;
     aCtx.fillRect(xCenter - bw * 0.5, 0, bw, size);
 
-    // AO darkens inter-bundle valleys
+    // AO deeply occludes inter-bundle canyons
     const gO = oCtx.createLinearGradient(xCenter - bw * 0.5, 0, xCenter + bw * 0.5, 0);
-    gO.addColorStop(0.0, 'rgba(55, 55, 55, 0.85)');
-    gO.addColorStop(0.22, 'rgba(240, 240, 240, 0.05)');
-    gO.addColorStop(0.78, 'rgba(240, 240, 240, 0.05)');
-    gO.addColorStop(1.0, 'rgba(55, 55, 55, 0.85)');
+    gO.addColorStop(0.0, 'rgba(32, 32, 32, 0.94)');
+    gO.addColorStop(0.18, 'rgba(210, 210, 210, 0.14)');
+    gO.addColorStop(0.82, 'rgba(210, 210, 210, 0.14)');
+    gO.addColorStop(1.0, 'rgba(32, 32, 32, 0.94)');
     oCtx.fillStyle = gO;
     oCtx.fillRect(xCenter - bw * 0.5, 0, bw, size);
+
+    // Roughness: crests are slicker/wetter (darker), valleys are slightly rougher
+    const gR = rCtx.createLinearGradient(xCenter - bw * 0.5, 0, xCenter + bw * 0.5, 0);
+    gR.addColorStop(0.0, 'rgba(150, 150, 150, 0.68)');
+    gR.addColorStop(0.5, 'rgba(38, 38, 38, 0.62)');
+    gR.addColorStop(1.0, 'rgba(150, 150, 150, 0.68)');
+    rCtx.fillStyle = gR;
+    rCtx.fillRect(xCenter - bw * 0.5, 0, bw, size);
   }
   hCtx.globalAlpha = 1.0;
 
@@ -220,44 +231,58 @@ export function createMuscleFiberTextures(maxAnisotropy = 8) {
     aCtx.stroke();
   }
 
+  // Fine biological wet moisture speckles on epimysium sheen
+  for (let m = 0; m < 1800; m++) {
+    const mx = rand() * size;
+    const my = rand() * size;
+    const mr = 0.7 + rand() * 2.2;
+    rCtx.fillStyle = rand() > 0.5 ? 'rgba(22, 22, 22, 0.35)' : 'rgba(130, 130, 130, 0.25)';
+    rCtx.beginPath();
+    rCtx.arc(mx, my, mr, 0, Math.PI * 2);
+    rCtx.fill();
+  }
+
   // Organic serrated aponeurosis / tendon blend at proximal & distal ends
   for (let x = 0; x < size; x += 2) {
-    const n1 = Math.sin(x * 0.035) * 0.5 + Math.sin(x * 0.11) * 0.3 + (rand() - 0.5) * 0.25;
-    const topLen = 96 + n1 * 48;
-    const botLen = 96 - n1 * 48;
+    const n1 = Math.sin(x * 0.035) * 0.5 + Math.sin(x * 0.11) * 0.3 + (rand() - 0.5) * 0.28;
+    const topLen = 108 + n1 * 56;
+    const botLen = 108 - n1 * 56;
 
     const tg = aCtx.createLinearGradient(0, 0, 0, topLen);
-    tg.addColorStop(0.0, 'rgba(238, 230, 214, 0.96)');
-    tg.addColorStop(0.38, 'rgba(228, 214, 196, 0.68)');
+    tg.addColorStop(0.0, 'rgba(244, 236, 222, 0.98)');
+    tg.addColorStop(0.42, 'rgba(232, 214, 194, 0.72)');
+    tg.addColorStop(0.75, 'rgba(218, 178, 162, 0.24)');
     tg.addColorStop(1.0, 'rgba(228, 214, 196, 0.0)');
     aCtx.fillStyle = tg;
     aCtx.fillRect(x, 0, 3, topLen);
 
     const bg = aCtx.createLinearGradient(0, size, 0, size - botLen);
-    bg.addColorStop(0.0, 'rgba(238, 230, 214, 0.96)');
-    bg.addColorStop(0.38, 'rgba(228, 214, 196, 0.68)');
+    bg.addColorStop(0.0, 'rgba(244, 236, 222, 0.98)');
+    bg.addColorStop(0.42, 'rgba(232, 214, 194, 0.72)');
+    bg.addColorStop(0.75, 'rgba(218, 178, 162, 0.24)');
     bg.addColorStop(1.0, 'rgba(228, 214, 196, 0.0)');
     aCtx.fillStyle = bg;
     aCtx.fillRect(x, size - botLen, 3, botLen);
 
     // Tendon ends are smoother & more pearlescent
-    rCtx.fillStyle = 'rgba(84, 84, 84, 0.72)';
-    rCtx.fillRect(x, 0, 3, topLen * 0.55);
-    rCtx.fillRect(x, size - botLen * 0.55, 3, botLen * 0.55);
+    rCtx.fillStyle = 'rgba(72, 72, 72, 0.75)';
+    rCtx.fillRect(x, 0, 3, topLen * 0.58);
+    rCtx.fillRect(x, size - botLen * 0.58, 3, botLen * 0.58);
   }
 
   const map = new THREE.CanvasTexture(albedoC);
-  const normalMap = heightToNormalMap(heightC, 3.4);
+  const normalMap = heightToNormalMap(heightC, 4.1);
+  const clearcoatNormalMap = heightToNormalMap(heightC, 1.85);
   const roughnessMap = new THREE.CanvasTexture(roughC);
   const aoMap = new THREE.CanvasTexture(aoC);
 
-  [map, normalMap, roughnessMap, aoMap].forEach((t) => {
+  [map, normalMap, clearcoatNormalMap, roughnessMap, aoMap].forEach((t) => {
     t.wrapS = THREE.RepeatWrapping;
     t.wrapT = THREE.RepeatWrapping;
     t.anisotropy = maxAnisotropy;
   });
   map.colorSpace = THREE.SRGBColorSpace;
-  return { map, normalMap, roughnessMap, aoMap };
+  return { map, normalMap, clearcoatNormalMap, roughnessMap, aoMap };
 }
 
 /**
@@ -487,12 +512,30 @@ export function createContactShadowTexture() {
   const c = createCanvas(size, size);
   const ctx = c.getContext('2d');
   const g = ctx.createRadialGradient(size / 2, size / 2, 10, size / 2, size / 2, size / 2);
-  g.addColorStop(0.0, 'rgba(0, 0, 0, 0.68)');
-  g.addColorStop(0.45, 'rgba(0, 0, 0, 0.34)');
+  g.addColorStop(0.0, 'rgba(0, 0, 0, 0.78)');
+  g.addColorStop(0.45, 'rgba(0, 0, 0, 0.40)');
   g.addColorStop(1.0, 'rgba(0, 0, 0, 0.0)');
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, size, size);
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+/**
+ * Brushed radial studio floor roughness map (slick reflective center plinth fading to matte horizon).
+ */
+export function createFloorRoughnessTexture(maxAnisotropy = 8) {
+  const size = 512;
+  const c = createCanvas(size, size);
+  const ctx = c.getContext('2d');
+  const g = ctx.createRadialGradient(size / 2, size / 2, 18, size / 2, size / 2, size * 0.52);
+  g.addColorStop(0.0, '#3e3e3e'); // subtle museum floor reflection near subject
+  g.addColorStop(0.42, '#6c6c6c');
+  g.addColorStop(1.0, '#c8c8c8'); // matte horizon falloff
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, size, size);
+  const tex = new THREE.CanvasTexture(c);
+  tex.anisotropy = maxAnisotropy;
   return tex;
 }

@@ -225,6 +225,65 @@ export function computePathologyMetrics(params, kin, pathology) {
   };
 }
 
+/**
+ * Evaluates instantaneous and peak longitudinal strain rate (%/s) against
+ * a damage-degraded tendon avulsion threshold at the myotendinous junction (MTJ).
+ */
+export function computeStrainRateRisk({
+  flex,
+  pathology,
+  phase = 0,
+  tempoSec = 3.0,
+  speed = 1.0,
+  contractionPhase = 'ISOMETRIC',
+  loadKg = 16
+}) {
+  const maxStrain = Number(flex?.maxStrain ?? 0.2);
+  const effTempo = Math.max(0.6, Number(tempoSec || 3.0) / Math.max(0.25, Number(speed || 1.0)));
+
+  // Sinusoidal rep profile: eps(t) = maxStrain * sin(pi * p) -> |d(eps)/dt| = maxStrain * (pi / T) * |cos(pi * p)|
+  const phaseRate = (Math.PI / effTempo) * Math.abs(Math.cos(phase * Math.PI));
+  const eccMult = contractionPhase === 'ECCENTRIC' ? 1.24 : (contractionPhase === 'CONCENTRIC' ? 1.0 : 0.65);
+  const loadMult = 0.85 + Math.min(0.65, Number(loadKg || 0) / 160);
+  const mtjAmp = pathology?.enabled && pathology?.type === 'mtj_tear' ? 1.38 : (pathology?.type === 'partial_tear' ? 1.18 : 1.0);
+
+  const liveRatePctS = maxStrain * 100 * phaseRate * eccMult * loadMult * mtjAmp;
+  const theoreticalPeakPctS = maxStrain * 100 * (Math.PI / effTempo) * 1.24 * loadMult * mtjAmp;
+
+  // Dynamic tendon avulsion threshold degrades with tear severity & cyclic micro-trauma
+  const sev = pathology?.enabled ? Number(pathology.severity || 0) : 0;
+  const micro = pathology?.enabled ? Number(pathology.microTrauma || 0) : 0;
+  const thresholdPctS = Math.max(12, 34 - sev * 13.5 - micro * 7.5 - (pathology?.type === 'mtj_tear' ? 4.5 : 0));
+
+  const ratio = liveRatePctS / Math.max(1, thresholdPctS);
+  const peakRatio = theoreticalPeakPctS / Math.max(1, thresholdPctS);
+  const riskPct = Math.min(100, Math.round(peakRatio * 72 + ratio * 28));
+
+  let status = 'SAFE';
+  let alarmActive = false;
+  let note = 'Strain rate within collagen viscoelastic tolerance.';
+  if (peakRatio >= 1.0 || ratio >= 0.92) {
+    status = 'CRITICAL';
+    alarmActive = true;
+    note = pathology?.type === 'mtj_tear'
+      ? 'High MTJ avulsion risk — slow eccentric tempo or reduce load immediately.'
+      : 'Critical strain-rate surge — risk of acute tendon/aponeurosis avulsion.';
+  } else if (peakRatio >= 0.72 || ratio >= 0.65) {
+    status = 'ELEVATED';
+    note = 'Elevated loading velocity near MTJ yield threshold. Monitor tempo.';
+  }
+
+  return {
+    liveRatePctS,
+    theoreticalPeakPctS,
+    thresholdPctS,
+    riskPct,
+    status,
+    alarmActive,
+    note
+  };
+}
+
 export function buildParameterFile(params, kin, pathology = null, pathMetrics = null) {
   const pathBlock = pathology?.enabled && pathology.type !== 'none'
     ? `

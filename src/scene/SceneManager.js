@@ -5,9 +5,11 @@ import { RectAreaLightUniformsLib } from 'three/examples/jsm/lights/RectAreaLigh
 import {
   createStudioFloorTexture,
   createProtractorDecalTexture,
-  createContactShadowTexture
+  createContactShadowTexture,
+  createFloorRoughnessTexture
 } from './pbrTextures.js';
 import { HumanMuscleRig } from './MuscleRig.js';
+import { VolumetricFeMesh } from './VolumetricFeMesh.js';
 
 const CAMERA_PRESETS = {
   iso: { pos: [1.68, 1.36, 3.12], target: [0, 0.94, 0] },
@@ -15,7 +17,8 @@ const CAMERA_PRESETS = {
   side: { pos: [3.15, 1.08, 0], target: [0, 0.94, 0] },
   back: { pos: [0, 1.14, -3.35], target: [0, 0.94, 0] },
   upper: { pos: [0.64, 1.44, 1.38], target: [0, 1.26, 0] },
-  lower: { pos: [0.98, 0.64, 1.76], target: [0, 0.50, 0] }
+  lower: { pos: [0.98, 0.64, 1.76], target: [0, 0.50, 0] },
+  fe3d: { pos: [0.58, 1.42, 2.38], target: [0, 1.04, 0] }
 };
 
 function detectSoftwareWebGL() {
@@ -34,10 +37,12 @@ function detectSoftwareWebGL() {
 }
 
 export class SceneManager {
-  constructor(container, onSelectMuscle, onHoverMuscle) {
+  constructor(container, onSelectMuscle, onHoverMuscle, onSelectVoxel = null) {
     this.container = container;
     this.onSelectMuscle = onSelectMuscle;
     this.onHoverMuscle = onHoverMuscle;
+    this.onSelectVoxel = onSelectVoxel;
+    this.sceneView = 'rig';
     this.isSoftwareGl = detectSoftwareWebGL();
 
     // WebGL2 Hyper-Realistic PBR Renderer
@@ -50,7 +55,7 @@ export class SceneManager {
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.26;
+    this.renderer.toneMappingExposure = 1.32;
     container.appendChild(this.renderer.domElement);
 
     this.maxAnisotropy = Math.min(16, this.renderer.capabilities.getMaxAnisotropy() || 4);
@@ -58,7 +63,7 @@ export class SceneManager {
     // Scene with matched dark clinical horizon fog
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color('#060b14');
-    this.scene.fog = new THREE.FogExp2('#060b14', 0.068);
+    this.scene.fog = new THREE.FogExp2('#070d18', 0.058);
 
     // Studio HDR environment reflections
     const pmrem = new THREE.PMREMGenerator(this.renderer);
@@ -87,9 +92,12 @@ export class SceneManager {
     this._setupLighting();
     this._setupStudioStage();
 
-    // Articulated Hyper-3D Écorché Human Muscle Rig
+    // Articulated Hyper-3D Écorché Human Muscle Rig + Interactive 3D Volumetric FE Specimen
     this.rig = new HumanMuscleRig(this.maxAnisotropy);
     this.scene.add(this.rig.root);
+
+    this.feMesh = new VolumetricFeMesh();
+    this.scene.add(this.feMesh.group);
 
     // Pre-warm shaders once on real GPUs
     if (!this.isSoftwareGl) {
@@ -136,33 +144,45 @@ export class SceneManager {
       key.shadow.camera.bottom = -0.5;
       key.shadow.bias = -0.0004;
       key.shadow.normalBias = 0.018;
+      key.shadow.radius = 3.2;
     }
     this.scene.add(key);
 
     // Crisp cool rim backlight separating dark écorché silhouette
-    const rim = new THREE.DirectionalLight('#38bdf8', 2.15);
+    const rim = new THREE.DirectionalLight('#38bdf8', 2.35);
     rim.position.set(-2.8, 2.9, -2.5);
     this.scene.add(rim);
 
     // Warm rear accent kicker catching arterial SSS & posterior back fascicles
-    const kicker = new THREE.DirectionalLight('#fb923c', 0.92);
+    const kicker = new THREE.DirectionalLight('#fb923c', 1.15);
     kicker.position.set(2.4, 1.9, -2.6);
     this.scene.add(kicker);
 
+    // Subtle crimson-warm upward ground bounce into pecs, quads & glutes
+    const bounce = new THREE.DirectionalLight('#7f1d1d', 0.48);
+    bounce.position.set(0.4, -2.2, 1.8);
+    this.scene.add(bounce);
+
+    // Overhead sculptural spot highlighting deltoid/trap/cranium specular crest
+    const crownSpot = new THREE.SpotLight('#fff4e6', 6.5, 9, Math.PI / 5.5, 0.85, 1.4);
+    crownSpot.position.set(0.6, 4.1, 0.9);
+    crownSpot.target.position.set(0, 1.15, 0);
+    this.scene.add(crownSpot, crownSpot.target);
+
     // Soft front-left fill preventing crushed shadows
-    const fill = new THREE.DirectionalLight('#93c5fd', 0.72);
+    const fill = new THREE.DirectionalLight('#93c5fd', 0.78);
     fill.position.set(-2.4, 1.2, 2.4);
     this.scene.add(fill);
 
     // Studio photographic strip softboxes (elongated wet-fascicle highlights)
     if (!this.isSoftwareGl) {
       RectAreaLightUniformsLib.init();
-      const softKey = new THREE.RectAreaLight('#fff5e6', 3.4, 0.85, 2.6);
+      const softKey = new THREE.RectAreaLight('#fff5e6', 3.8, 0.85, 2.6);
       softKey.position.set(1.85, 1.6, 1.9);
       softKey.lookAt(0, 1.05, 0);
       this.scene.add(softKey);
 
-      const softRim = new THREE.RectAreaLight('#67e8f9', 3.2, 0.65, 2.4);
+      const softRim = new THREE.RectAreaLight('#67e8f9', 3.4, 0.65, 2.4);
       softRim.position.set(-1.9, 1.5, -1.7);
       softRim.lookAt(0, 1.05, 0);
       this.scene.add(softRim);
@@ -170,13 +190,49 @@ export class SceneManager {
   }
 
   _setupStudioStage() {
+    // Photographic studio cyclorama gradient dome for true depth behind figure
+    const domeGeo = new THREE.SphereGeometry(18, 32, 20);
+    const domeMat = new THREE.ShaderMaterial({
+      side: THREE.BackSide,
+      depthWrite: false,
+      uniforms: {
+        topCol: { value: new THREE.Color('#040811') },
+        midCol: { value: new THREE.Color('#0e1c30') },
+        botCol: { value: new THREE.Color('#04070d') }
+      },
+      vertexShader: `
+        varying vec3 vWorldPos;
+        void main() {
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          vWorldPos = wp.xyz;
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `,
+      fragmentShader: `
+        uniform vec3 topCol;
+        uniform vec3 midCol;
+        uniform vec3 botCol;
+        varying vec3 vWorldPos;
+        void main() {
+          float h = normalize(vWorldPos).y;
+          vec3 col = h > 0.0
+            ? mix(midCol, topCol, pow(h, 0.65))
+            : mix(midCol, botCol, pow(-h, 0.5));
+          gl_FragColor = vec4(col, 1.0);
+        }
+      `
+    });
+    this.scene.add(new THREE.Mesh(domeGeo, domeMat));
+
     const floorTex = createStudioFloorTexture(this.maxAnisotropy);
+    const floorRough = createFloorRoughnessTexture(this.maxAnisotropy);
     const floor = new THREE.Mesh(
       new THREE.PlaneGeometry(24, 24),
       new THREE.MeshStandardMaterial({
         map: floorTex,
-        roughness: 0.42,
-        metalness: 0.36
+        roughnessMap: floorRough,
+        roughness: 0.58,
+        metalness: 0.42
       })
     );
     floor.rotation.x = -Math.PI / 2;
@@ -226,12 +282,21 @@ export class SceneManager {
     this.scene.add(plinthRing);
   }
 
+  setSceneView(view = 'rig') {
+    this.sceneView = view;
+    const isFe = view === 'fe3d';
+    this.rig.root.visible = !isFe;
+    this.feMesh.setVisible(isFe);
+    this.setCameraPreset(isFe ? 'fe3d' : 'iso');
+  }
+
   _raycast(e) {
     const rect = this.renderer.domElement.getBoundingClientRect();
     this.pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
     this.pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
     this.raycaster.setFromCamera(this.pointer, this.camera);
-    return this.raycaster.intersectObjects(this.rig.getSelectableMeshes(), false);
+    const targets = this.sceneView === 'fe3d' ? this.feMesh.getSelectableMeshes() : this.rig.getSelectableMeshes();
+    return this.raycaster.intersectObjects(targets, false);
   }
 
   _handleClick(e) {
@@ -239,9 +304,11 @@ export class SceneManager {
     if (dist > 6) return;
     const hits = this._raycast(e);
     if (hits.length > 0) {
-      const mName = hits[0].object.userData.muscleName;
-      if (mName && this.onSelectMuscle) {
-        this.onSelectMuscle(mName);
+      const ud = hits[0].object.userData;
+      if (ud.type === 'fe-voxel' && this.onSelectVoxel) {
+        this.onSelectVoxel(ud.uNorm);
+      } else if (ud.muscleName && this.onSelectMuscle) {
+        this.onSelectMuscle(ud.muscleName);
       }
     }
   }
@@ -249,18 +316,26 @@ export class SceneManager {
   _handleHover(e) {
     const hits = this._raycast(e);
     if (hits.length > 0) {
-      const mName = hits[0].object.userData.muscleName;
-      this.renderer.domElement.style.cursor = 'pointer';
-      this.rig.setHoveredMuscle(mName);
-      if (this.onHoverMuscle) {
-        const rect = this.container.getBoundingClientRect();
-        this.onHoverMuscle(mName, e.clientX - rect.left, e.clientY - rect.top);
+      const ud = hits[0].object.userData;
+      this.renderer.domElement.style.cursor = ud.type === 'fe-voxel' ? 'crosshair' : 'pointer';
+      if (ud.type === 'fe-voxel') {
+        this.rig.setHoveredMuscle(null);
+        if (this.onHoverMuscle) {
+          const rect = this.container.getBoundingClientRect();
+          this.onHoverMuscle(`FE Voxel · u=${Math.round(ud.uNorm * 100)}% (dmg ${Math.round(ud.dmg * 100)}%)`, e.clientX - rect.left, e.clientY - rect.top, true);
+        }
+      } else {
+        this.rig.setHoveredMuscle(ud.muscleName);
+        if (this.onHoverMuscle) {
+          const rect = this.container.getBoundingClientRect();
+          this.onHoverMuscle(ud.muscleName, e.clientX - rect.left, e.clientY - rect.top, false);
+        }
       }
     } else {
       this.renderer.domElement.style.cursor = 'grab';
       this.rig.setHoveredMuscle(null);
       if (this.onHoverMuscle) {
-        this.onHoverMuscle(null, 0, 0);
+        this.onHoverMuscle(null, 0, 0, false);
       }
     }
   }

@@ -336,6 +336,9 @@ html, body {
 .legend-bar.strain {
   background: linear-gradient(90deg, #144773, #14c266, #f5d61a, #f52e59);
 }
+.legend-bar.rom {
+  background: linear-gradient(90deg, #10b981, #eab308, #f97316, #ec4899);
+}
 .legend-scale {
   display: flex;
   justify-content: space-between;
@@ -772,4 +775,395 @@ input[type="range"] { width: 100%; accent-color: var(--accent); cursor: pointer;
     left: auto;
     right: 0;
   }
+}
+
+/* Clinical Preset Grid */
+.guided-card {
+  border-color: rgba(56, 189, 248, 0.34);
+  background: linear-gradient(180deg, rgba(12, 34, 58, 0.72) 0%, rgba(16, 26, 42, 0.9) 100%);
+}
+.preset-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5px;
+}
+.preset-btn {
+  padding: 5px 6px !important;
+  text-align: center;
+  font-size: 10.2px !important;
+}
+
+.compare-btn {
+  background: linear-gradient(135deg, #0e7490 0%, #9f1239 100%);
+  border-color: rgba(244, 114, 182, 0.55);
+  color: #fff;
+}
+.compare-btn:hover {
+  border-color: #fda4af;
+}
+
+/* Floating Anatomical Dissection Slider */
+.dissect-bar {
+  position: absolute;
+  left: 12px;
+  bottom: 12px;
+  width: 248px;
+  background: rgba(6, 11, 20, 0.88);
+  border: 1px solid rgba(56, 189, 248, 0.32);
+  border-radius: 7px;
+  padding: 7px 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  z-index: 12;
+}
+.dissect-head {
+  display: flex;
+  justify-content: space-between;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  color: var(--text-muted);
+}
+.dissect-head strong {
+  color: #7dd3fc;
+}
+.dissect-ticks {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 2px;
+}
+.tick-btn {
+  background: rgba(15, 23, 42, 0.9);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  color: #94a3b8;
+  font-size: 9px;
+  padding: 2px 2px;
+  border-radius: 3px;
+  cursor: pointer;
+}
+.tick-btn.active {
+  background: rgba(56, 189, 248, 0.25);
+  border-color: #38bdf8;
+  color: #e0f2fe;
+}
+
+.fe-banner {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: 14px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: rgba(24, 10, 18, 0.9);
+  border: 1px solid rgba(244, 63, 94, 0.5);
+  border-radius: 6px;
+  padding: 6px 10px;
+  font-size: 11px;
+  color: #fecdd3;
+  z-index: 12;
+}
+
+/* Collapsible Pro Controls */
+.pro-details {
+  padding: 0;
+}
+.pro-summary {
+  padding: 8px 10px;
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.45px;
+  color: #93c5fd;
+  cursor: pointer;
+  list-style: none;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.pro-summary::after {
+  content: '▸';
+  color: var(--accent);
+}
+.pro-details[open] .pro-summary::after {
+  content: '▾';
+}
+.pro-body {
+  padding: 0 10px 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border-top: 1px solid rgba(94, 148, 224, 0.14);
+  padding-top: 7px;
+}
+
+/* Workout Decay Sparkline */
+#wk-decay-canvas {
+  width: 100%;
+  height: auto;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  background: #040810;
+  display: block;
+}
+
+/* Video + Goniometer Overlay Stack */
+.video-stage {
+  position: relative;
+  width: 100%;
+}
+.gonio-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 5;
+  touch-action: none;
+}
+
+/* Clinical Side-by-Side Comparison Modal */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(2, 6, 14, 0.84);
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+.compare-dialog {
+  width: min(920px, 96vw);
+  max-height: 92vh;
+  overflow-y: auto;
+  background: #080f1d;
+  border: 1px solid rgba(56, 189, 248, 0.42);
+  border-radius: 10px;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.72);
+}
+.compare-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 8px;
+}
+.compare-header h2 {
+  font-size: 16px;
+  color: #e2e8f0;
+}
+.compare-actions-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.compare-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.compare-col {
+  background: #0b1426;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.cmp-meta {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: #cbd5e1;
+  line-height: 1.4;
+}
+.cmp-vox {
+  width: 100%;
+  height: auto;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  background: #040810;
+}
+.cmp-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11px;
+  font-family: var(--font-mono);
+}
+.cmp-table th, .cmp-table td {
+  border-bottom: 1px solid rgba(148, 163, 184, 0.14);
+  padding: 5px 6px;
+  text-align: left;
+}
+.cmp-table th {
+  color: var(--text-muted);
+  font-size: 10px;
+  text-transform: uppercase;
+}
+.cmp-summary {
+  font-size: 11.5px;
+  color: #e0f2fe;
+  background: rgba(14, 116, 144, 0.18);
+  border-left: 3px solid #38bdf8;
+  padding: 7px 9px;
+  border-radius: 4px;
+  line-height: 1.45;
+}
+#clinician-notes {
+  width: 100%;
+  background: #060b14;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  color: var(--text-main);
+  padding: 7px;
+  font-family: var(--font-ui);
+  font-size: 11.5px;
+  resize: vertical;
+}
+
+@media print {
+  body { overflow: visible; background: #fff; color: #0f172a; }
+  .topbar, .workspace { display: none !important; }
+  #compare-modal {
+    position: static !important;
+    display: block !important;
+    background: #fff !important;
+    padding: 0 !important;
+  }
+  .compare-dialog {
+    width: 100% !important;
+    max-height: none !important;
+    border: none !important;
+    box-shadow: none !important;
+    background: #fff !important;
+    color: #0f172a !important;
+  }
+  .compare-actions-bar, #btn-close-compare { display: none !important; }
+  .compare-col, .section-card, .cmp-summary, #clinician-notes {
+    background: #fff !important;
+    color: #0f172a !important;
+    border-color: #cbd5e1 !important;
+  }
+  .cmp-meta, .cmp-table td, .cmp-table th, .compare-header h2 {
+    color: #0f172a !important;
+  }
+}
+
+/* ROM Deficit Bars */
+.rom-bars {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.rom-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 9.8px;
+  font-family: var(--font-mono);
+}
+.rom-row-head {
+  display: flex;
+  justify-content: space-between;
+  color: #cbd5e1;
+}
+.rom-track {
+  height: 5px;
+  background: #060b14;
+  border-radius: 3px;
+  overflow: hidden;
+}
+.rom-fill {
+  height: 100%;
+  border-radius: 3px;
+  transition: width 0.08s linear, background-color 0.12s ease;
+}
+
+/* Peak Strain-Rate Tendon Avulsion Alarm */
+.strain-alarm-box {
+  background: rgba(6, 11, 20, 0.85);
+  border: 1px solid rgba(16, 185, 129, 0.35);
+  border-radius: 6px;
+  padding: 7px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  transition: border-color 0.18s ease, box-shadow 0.18s ease;
+}
+.strain-alarm-box.elevated {
+  border-color: rgba(245, 158, 11, 0.55);
+  background: rgba(34, 22, 6, 0.72);
+}
+.strain-alarm-box.critical {
+  border-color: #fb7185;
+  background: rgba(60, 10, 24, 0.86);
+  animation: alarmPulse 1.05s ease-in-out infinite;
+}
+@keyframes alarmPulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(244, 63, 94, 0.15); }
+  50% { box-shadow: 0 0 14px 1px rgba(244, 63, 94, 0.58); }
+}
+.strain-alarm-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-family: var(--font-mono);
+  font-size: 9.2px;
+  color: #cbd5e1;
+  font-weight: 700;
+  letter-spacing: 0.35px;
+}
+.alarm-pill {
+  font-family: var(--font-mono);
+  font-size: 8.8px;
+  font-weight: 700;
+  padding: 1.5px 5px;
+  border-radius: 3px;
+}
+.alarm-pill.safe { background: rgba(16, 185, 129, 0.22); color: #6ee7b7; border: 1px solid #10b981; }
+.alarm-pill.elevated { background: rgba(245, 158, 11, 0.24); color: #fde68a; border: 1px solid #f59e0b; }
+.alarm-pill.critical { background: #e11d48; color: #fff; border: 1px solid #fda4af; }
+.strain-alarm-metrics {
+  display: flex;
+  justify-content: space-between;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  color: var(--text-muted);
+}
+.strain-alarm-metrics strong {
+  color: #f8fafc;
+}
+.strain-meter {
+  position: relative;
+  height: 7px;
+  border-radius: 4px;
+  background: #040810;
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  overflow: visible;
+}
+.strain-meter-fill {
+  height: 100%;
+  border-radius: 3px;
+  background: linear-gradient(90deg, #10b981 0%, #f59e0b 65%, #f43f5e 100%);
+  transition: width 0.08s linear;
+}
+.strain-thresh-mark {
+  position: absolute;
+  top: -2px;
+  bottom: -2px;
+  width: 2px;
+  background: #f8fafc;
+  box-shadow: 0 0 4px rgba(255, 255, 255, 0.8);
+}
+.strain-alarm-note {
+  font-size: 9.8px;
+  color: #cbd5e1;
+  line-height: 1.35;
 }
