@@ -912,10 +912,23 @@ export class HumanMuscleRig {
     const arrowDir = new THREE.Vector3(0, 1, 0);
     this.grfArrowR = new THREE.ArrowHelper(arrowDir, new THREE.Vector3(0.105, 0.01, 0.03), 0.45, 0x38bdf8, 0.08, 0.045);
     this.grfArrowL = new THREE.ArrowHelper(arrowDir, new THREE.Vector3(-0.105, 0.01, 0.03), 0.45, 0x38bdf8, 0.08, 0.045);
-    this.comMarker = new THREE.Mesh(
-      new THREE.SphereGeometry(0.026, 16, 12),
-      new THREE.MeshBasicMaterial({ color: 0xf97316, transparent: true, opacity: 0.9 })
+    // Sculpted 3-axis gyroscopic Center-of-Mass (CoM) gimbal marker
+    this.comMarker = new THREE.Group();
+    const comCore = new THREE.Mesh(
+      new THREE.SphereGeometry(0.017, 16, 12),
+      new THREE.MeshBasicMaterial({ color: 0xfb923c, transparent: true, opacity: 0.95 })
     );
+    this.comRingOuter = new THREE.Mesh(
+      new THREE.TorusGeometry(0.036, 0.0032, 8, 32),
+      new THREE.MeshBasicMaterial({ color: 0xf97316, transparent: true, opacity: 0.85 })
+    );
+    this.comRingInner = new THREE.Mesh(
+      new THREE.TorusGeometry(0.026, 0.0026, 8, 28),
+      new THREE.MeshBasicMaterial({ color: 0xfef08a, transparent: true, opacity: 0.78 })
+    );
+    this.comRingInner.rotation.x = Math.PI * 0.35;
+    this.comMarker.add(comCore, this.comRingOuter, this.comRingInner);
+
     this.comPlumbGeo = new THREE.BufferGeometry().setFromPoints([
       new THREE.Vector3(0, 0.98, 0),
       new THREE.Vector3(0, 0.006, 0)
@@ -931,7 +944,19 @@ export class HumanMuscleRig {
     this.comDot.rotation.x = -Math.PI / 2;
     this.comDot.position.y = 0.005;
 
-    this.vectorGroup.add(this.grfArrowR, this.grfArrowL, this.comMarker, this.comPlumb, this.comDot);
+    // Bilateral GRF ground contact pressure ripple rings
+    const grfRingGeo = new THREE.RingGeometry(0.055, 0.072, 32);
+    this.grfPulseR = new THREE.Mesh(
+      grfRingGeo,
+      new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.45, side: THREE.DoubleSide, depthWrite: false })
+    );
+    this.grfPulseR.rotation.x = -Math.PI / 2;
+    this.grfPulseR.position.set(0.105, 0.008, 0.03);
+    this.grfPulseL = this.grfPulseR.clone();
+    this.grfPulseL.position.set(-0.105, 0.008, 0.03);
+    this.grfPulseL.material = this.grfPulseR.material.clone();
+
+    this.vectorGroup.add(this.grfArrowR, this.grfArrowL, this.grfPulseR, this.grfPulseL, this.comMarker, this.comPlumb, this.comDot);
   }
 
   setEquipmentMode(mode = 'none') {
@@ -1124,34 +1149,59 @@ export class HumanMuscleRig {
     this.applyActivationMap({ [name]: activation }, name);
   }
 
-  applyJoints(angles, forceRatio = 1.0) {
+  applyJoints(angles, forceRatio = 1.0, dt = 0.016) {
     this.lastForceRatio = forceRatio;
     const deg = Math.PI / 180;
-    if (angles.shoulderR !== undefined) this.joints.shoulderR.rotation.x = -angles.shoulderR * deg;
-    if (angles.shoulderL !== undefined) this.joints.shoulderL.rotation.x = -angles.shoulderL * deg;
-    this.joints.shoulderR.rotation.z = (angles.shoulderAbdR || 0) * deg;
-    this.joints.shoulderL.rotation.z = -(angles.shoulderAbdL || 0) * deg;
+    const safeDt = Math.min(dt, 0.05);
+    const lam = 15.0; // Snappy yet fluid organic transition damping between exercises
 
-    if (angles.elbowR !== undefined) this.joints.elbowR.rotation.x = -angles.elbowR * deg;
-    if (angles.elbowL !== undefined) this.joints.elbowL.rotation.x = -angles.elbowL * deg;
-    if (angles.hipR !== undefined) this.joints.hipR.rotation.x = -angles.hipR * deg;
-    if (angles.hipL !== undefined) this.joints.hipL.rotation.x = -angles.hipL * deg;
-    if (angles.kneeR !== undefined) this.joints.kneeR.rotation.x = angles.kneeR * deg;
-    if (angles.kneeL !== undefined) this.joints.kneeL.rotation.x = angles.kneeL * deg;
-    if (angles.spine !== undefined) this.joints.spine.rotation.x = angles.spine * deg;
+    const dampRot = (obj, axis, target) => {
+      if (!obj) return;
+      obj.rotation[axis] = THREE.MathUtils.damp(obj.rotation[axis], target, lam, safeDt);
+    };
+
+    if (angles.shoulderR !== undefined) dampRot(this.joints.shoulderR, 'x', -angles.shoulderR * deg);
+    if (angles.shoulderL !== undefined) dampRot(this.joints.shoulderL, 'x', -angles.shoulderL * deg);
+    dampRot(this.joints.shoulderR, 'z', (angles.shoulderAbdR || 0) * deg);
+    dampRot(this.joints.shoulderL, 'z', -(angles.shoulderAbdL || 0) * deg);
+
+    if (angles.elbowR !== undefined) dampRot(this.joints.elbowR, 'x', -angles.elbowR * deg);
+    if (angles.elbowL !== undefined) dampRot(this.joints.elbowL, 'x', -angles.elbowL * deg);
+    if (angles.hipR !== undefined) dampRot(this.joints.hipR, 'x', -angles.hipR * deg);
+    if (angles.hipL !== undefined) dampRot(this.joints.hipL, 'x', -angles.hipL * deg);
+    if (angles.kneeR !== undefined) dampRot(this.joints.kneeR, 'x', angles.kneeR * deg);
+    if (angles.kneeL !== undefined) dampRot(this.joints.kneeL, 'x', angles.kneeL * deg);
+    if (angles.spine !== undefined) dampRot(this.joints.spine, 'x', angles.spine * deg);
     if (angles.ankleLift !== undefined) {
-      this.joints.footR.rotation.x = angles.ankleLift * 5.2;
-      this.joints.footL.rotation.x = angles.ankleLift * 5.2;
+      dampRot(this.joints.footR, 'x', angles.ankleLift * 5.2);
+      dampRot(this.joints.footL, 'x', angles.ankleLift * 5.2);
     } else {
-      this.joints.footR.rotation.x = 0;
-      this.joints.footL.rotation.x = 0;
+      dampRot(this.joints.footR, 'x', 0);
+      dampRot(this.joints.footL, 'x', 0);
+    }
+
+    // Living secondary motion: subtle thoracic breathing expansion (faster under fatigue)
+    const t = this.elapsedS || 0;
+    const breathRate = 1.65 + (this.dynamicFatigue || 0) * 1.9;
+    const breathAmp = 0.014 + (this.dynamicFatigue || 0) * 0.012;
+    const breath = Math.sin(t * breathRate) * breathAmp;
+    if (this.joints.ribcage) {
+      this.joints.ribcage.scale.set(1 + breath * 0.9, 1 + breath * 0.35, 1 + breath * 1.35);
+    }
+
+    // Counter-balanced cervical head gaze stabilization + gentle organic micro-sway
+    if (this.joints.head) {
+      const spinePitch = (angles.spine || 0) * deg;
+      dampRot(this.joints.head, 'x', -spinePitch * 0.55 + Math.sin(t * 1.1) * 0.018);
+      dampRot(this.joints.head, 'y', Math.sin(t * 0.55) * 0.045);
+      dampRot(this.joints.head, 'z', Math.cos(t * 0.72) * 0.014);
     }
 
     this.root.updateMatrixWorld(true);
-    const hipRRad = (angles.hipR || 0) * deg;
-    const kneeRRad = (angles.kneeR || 0) * deg;
-    const hipLRad = (angles.hipL || 0) * deg;
-    const kneeLRad = (angles.kneeL || 0) * deg;
+    const hipRRad = -this.joints.hipR.rotation.x;
+    const kneeRRad = this.joints.kneeR.rotation.x;
+    const hipLRad = -this.joints.hipL.rotation.x;
+    const kneeLRad = this.joints.kneeL.rotation.x;
     const thigh = 0.435;
     const shin = 0.43;
     const footRDrop = thigh * Math.cos(hipRRad) + shin * Math.cos(kneeRRad - hipRRad);
@@ -1170,10 +1220,16 @@ export class HumanMuscleRig {
     }
 
     if (this.showVectors) {
-      const spineRad = (angles.spine || 0) * deg;
+      const spineRad = this.joints.spine.rotation.x;
       const comZ = Math.sin(spineRad) * 0.12 - (angles.hipR || 0) * 0.0012;
       const comY = this.joints.pelvis.position.y + 0.04;
       this.comMarker.position.set(0, comY, comZ);
+      if (this.comRingOuter && this.comRingInner) {
+        this.comRingOuter.rotation.y = t * 1.15;
+        this.comRingOuter.rotation.x = Math.sin(t * 0.7) * 0.45;
+        this.comRingInner.rotation.y = -t * 1.85;
+        this.comRingInner.rotation.z = t * 0.9;
+      }
       this.comDot.position.set(0, 0.005, comZ);
       const posAttr = this.comPlumbGeo.attributes.position;
       posAttr.setXYZ(0, 0, comY, comZ);
@@ -1186,6 +1242,20 @@ export class HumanMuscleRig {
       const grfColor = forceRatio > 1.35 ? 0xef4444 : (forceRatio > 1.1 ? 0xf59e0b : 0x38bdf8);
       this.grfArrowR.setColor(grfColor);
       this.grfArrowL.setColor(grfColor);
+
+      if (this.grfPulseR && this.grfPulseL) {
+        const pCycle = (t * (0.9 + Math.max(0, forceRatio - 1) * 0.9)) % 1;
+        const pScale = 0.8 + pCycle * (1.2 + Math.min(0.9, forceRatio * 0.55));
+        const pOp = (1 - pCycle) * Math.min(0.65, 0.25 + forceRatio * 0.2);
+        this.grfPulseR.scale.set(pScale, pScale, 1);
+        this.grfPulseR.material.color.setHex(grfColor);
+        this.grfPulseR.material.opacity = pOp;
+        const pCycleL = (pCycle + 0.5) % 1;
+        const pScaleL = 0.8 + pCycleL * (1.2 + Math.min(0.9, forceRatio * 0.55));
+        this.grfPulseL.scale.set(pScaleL, pScaleL, 1);
+        this.grfPulseL.material.color.setHex(grfColor);
+        this.grfPulseL.material.opacity = (1 - pCycleL) * Math.min(0.65, 0.25 + forceRatio * 0.2);
+      }
     }
   }
 

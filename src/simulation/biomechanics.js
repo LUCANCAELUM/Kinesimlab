@@ -10,10 +10,11 @@ export function forceLengthActive(lNorm) {
   return Math.max(0.05, Math.exp(-x * x * 1.1));
 }
 
-export function forceLengthPassive(lNorm) {
+export function forceLengthPassive(lNorm, stiffnessScale = 1.0) {
   if (lNorm <= 1.0) return 0;
   const strain = lNorm - 1.0;
-  return Math.min(0.85, 2.8 * strain * strain);
+  const scale = Math.max(0, Number.isFinite(stiffnessScale) ? stiffnessScale : 1.0);
+  return Math.min(1.4, 2.8 * strain * strain * scale);
 }
 
 export function forceVelocity(vNorm) {
@@ -37,7 +38,9 @@ export function evaluateBiomechanics({
   loadKg = 16,
   bodyMassKg = 78,
   tempoSec = 3.0,
-  fatigue = 0
+  fatigue = 0,
+  passiveStiffness = 18,
+  viscosityCoeff = 4.0
 }) {
   // Smooth rep cycle wave: 0 (start) -> 1 (peak contraction) -> 0 (end)
   const s = 0.5 - 0.5 * Math.cos(phase * Math.PI * 2);
@@ -54,8 +57,12 @@ export function evaluateBiomechanics({
   // Normalized contraction velocity (negative during shortening)
   const vNorm = -dsDt * flex.maxStrain * 1.1;
 
+  const kPassive = Math.max(0, Number.isFinite(passiveStiffness) ? passiveStiffness : 18);
+  const cViscous = Math.max(0, Number.isFinite(viscosityCoeff) ? viscosityCoeff : 4.0);
+  const stiffnessScale = kPassive / 18;
+
   const fl = forceLengthActive(lNorm);
-  const fp = forceLengthPassive(lNorm);
+  const fp = forceLengthPassive(lNorm, stiffnessScale);
   const fv = forceVelocity(vNorm);
 
   // Instantaneous pennation angle increases as muscle belly thickens during shortening
@@ -67,23 +74,35 @@ export function evaluateBiomechanics({
   const fatigueScale = Math.max(0.55, 1.0 - fatigue * 0.35);
   const baseAct = (0.14 + 0.86 * s) * flex.peakActivation * fatigueScale;
 
-  // Instantaneous Hill-type muscle force (N)
-  const activeComponent = baseAct * fl * fv;
-  const fMax = Math.max(kin.maxIsometricForceN || 450, 120);
-  const muscleForceN = Math.max(0, fMax * (activeComponent + fp * 0.35) * Math.cos(dynamicAlphaRad));
-
   // Joint external torque estimation from exercise moment arm & load
   const g = 9.81;
   const effectiveMassKg = exercise?.bodyweightRatio
     ? bodyMassKg * exercise.bodyweightRatio + loadKg
     : loadKg + bodyMassKg * 0.06;
   const momentArmM = exercise?.momentArmM || 0.24;
+  const romRad = exercise?.romRad || 1.9;
   const jointAngleFactor = 0.35 + 0.65 * Math.sin(Math.min(1, Math.max(0, s)) * Math.PI * 0.88 + 0.2);
-  const jointTorqueNm = effectiveMassKg * g * momentArmM * jointAngleFactor;
+  const activeJointTorqueNm = effectiveMassKg * g * momentArmM * jointAngleFactor;
 
-  // Instantaneous mechanical power (W)
-  const angularVelRadS = Math.abs(dsDt) * (exercise?.romRad || 1.9);
-  const powerW = jointTorqueNm * angularVelRadS * (contractionPhase === 'ECCENTRIC' ? -0.65 : 1.0);
+  // Kelvin-Voigt viscoelastic ligament & capsule restraint (elastic stretch + eccentric viscous damping)
+  const angularVelRadS = Math.abs(dsDt) * romRad;
+  const eccAngVelRadS = dsDt < 0 ? angularVelRadS : 0;
+  const stretchAngleRad = Math.max(0, (lNorm - 1.0) * romRad * 1.6);
+  const passiveElasticTorqueNm = kPassive * stretchAngleRad;
+  const viscousRestraintTorqueNm = cViscous * eccAngVelRadS;
+  const viscoelasticTorqueNm = passiveElasticTorqueNm + viscousRestraintTorqueNm;
+  const jointTorqueNm = activeJointTorqueNm + viscoelasticTorqueNm;
+
+  // Instantaneous Hill-type muscle force (N) including viscoelastic passive contribution
+  const activeComponent = baseAct * fl * fv;
+  const fMax = Math.max(kin.maxIsometricForceN || 450, 120);
+  const passiveTensionN = (viscoelasticTorqueNm / Math.max(momentArmM, 0.08)) * 0.18;
+  const muscleForceN = Math.max(0, fMax * (activeComponent + fp * 0.35) * Math.cos(dynamicAlphaRad) + passiveTensionN);
+
+  // Instantaneous mechanical power (W) — eccentric viscous restraint increases energy dissipation
+  const powerW = contractionPhase === 'ECCENTRIC'
+    ? -(activeJointTorqueNm * 0.65 + viscoelasticTorqueNm) * angularVelRadS
+    : activeJointTorqueNm * angularVelRadS + passiveElasticTorqueNm * angularVelRadS * 0.25;
 
   // Ground reaction force ratio relative to standing body weight
   const grfAccel = -Math.cos(phase * Math.PI * 2) * (exercise?.dynamicGrf || 0.22);
@@ -116,6 +135,12 @@ export function evaluateBiomechanics({
     dynamicAlphaDeg,
     primaryAct: Math.min(1, Math.max(0, baseAct)),
     muscleForceN,
+    activeJointTorqueNm,
+    passiveStiffness: kPassive,
+    viscosityCoeff: cViscous,
+    passiveElasticTorqueNm,
+    viscousRestraintTorqueNm,
+    viscoelasticTorqueNm,
     jointTorqueNm,
     powerW,
     grfRatio,
@@ -184,14 +209,15 @@ export function drawHillCurves(canvas, bio) {
   }
   ctx.stroke();
 
-  // Passive curve
+  // Passive viscoelastic curve (scales dynamically with passive joint stiffness Kp)
+  const stiffnessScale = (bio.passiveStiffness ?? 18) / 18;
   ctx.strokeStyle = '#f97316';
-  ctx.lineWidth = 1.2;
+  ctx.lineWidth = 1.4;
   ctx.setLineDash([3, 3]);
   ctx.beginPath();
   for (let i = 0; i <= 50; i++) {
     const ln = 0.5 + (i / 50) * 1.0;
-    const f = forceLengthPassive(ln);
+    const f = forceLengthPassive(ln, stiffnessScale);
     const x = flBox.x0 + (i / 50) * flBox.pw;
     const y = flBox.y0 + flBox.ph * (1 - Math.min(1.4, f) / 1.45);
     if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
@@ -199,11 +225,16 @@ export function drawHillCurves(canvas, bio) {
   ctx.stroke();
   ctx.setLineDash([]);
 
-  // Operating point dot on F-L
+  // Operating point dot on F-L (active) & passive curve
   const opLx = flBox.x0 + Math.min(1, Math.max(0, (bio.lNorm - 0.5) / 1.0)) * flBox.pw;
   const opLy = flBox.y0 + flBox.ph * (1 - Math.min(1.4, bio.fl) / 1.45);
   ctx.fillStyle = '#fef08a';
   ctx.beginPath(); ctx.arc(opLx, opLy, 4, 0, Math.PI * 2); ctx.fill();
+  if (bio.fp > 0.01) {
+    const opPy = flBox.y0 + flBox.ph * (1 - Math.min(1.4, bio.fp) / 1.45);
+    ctx.fillStyle = '#f97316';
+    ctx.beginPath(); ctx.arc(opLx, opPy, 3, 0, Math.PI * 2); ctx.fill();
+  }
 
   // Right: Force-Velocity (V_norm -1.0 -> +0.8)
   const fvBox = drawPanel(half, 'FORCE-VELOCITY', 'Con-', 'Ecc+');
@@ -219,10 +250,16 @@ export function drawHillCurves(canvas, bio) {
   }
   ctx.stroke();
 
-  // Operating point dot on F-V
+  // Operating point dot on F-V (glows violet when eccentric viscous restraint is active)
   const opVx = fvBox.x0 + Math.min(1, Math.max(0, (bio.vNorm + 0.85) / 1.65)) * fvBox.pw;
   const opVy = fvBox.y0 + fvBox.ph * (1 - Math.min(1.5, bio.fv) / 1.55);
-  ctx.fillStyle = '#ef4444';
+  const hasVisc = (bio.viscousRestraintTorqueNm || 0) > 0.2;
+  if (hasVisc) {
+    ctx.strokeStyle = 'rgba(192, 132, 252, 0.75)';
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(opVx, opVy, 6.5, 0, Math.PI * 2); ctx.stroke();
+  }
+  ctx.fillStyle = hasVisc ? '#c084fc' : '#ef4444';
   ctx.beginPath(); ctx.arc(opVx, opVy, 4, 0, Math.PI * 2); ctx.fill();
 }
 

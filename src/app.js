@@ -83,7 +83,9 @@ const state = {
     loadKg: 16,
     bodyMassKg: 78,
     tempoSec: 3.0,
-    fatigue: 0
+    fatigue: 0,
+    passiveStiffness: 18,
+    viscosityCoeff: 4.0
   },
   flex: {
     muscleName: 'Biceps Brachii',
@@ -538,6 +540,14 @@ el('sl-load').addEventListener('input', (e) => { state.subject.loadKg = parseFlo
 el('sl-mass').addEventListener('input', (e) => { state.subject.bodyMassKg = parseFloat(e.target.value); el('val-mass').textContent = `${state.subject.bodyMassKg} kg`; });
 el('sl-tempo').addEventListener('input', (e) => { state.subject.tempoSec = parseFloat(e.target.value); el('val-tempo').textContent = `${state.subject.tempoSec.toFixed(1)} s`; });
 el('sl-fatigue').addEventListener('input', (e) => { state.subject.fatigue = parseFloat(e.target.value) / 100; el('val-fatigue').textContent = `${e.target.value}%`; });
+el('sl-stiffness').addEventListener('input', (e) => {
+  state.subject.passiveStiffness = parseFloat(e.target.value);
+  el('val-stiffness').textContent = `${state.subject.passiveStiffness.toFixed(0)} N·m/rad`;
+});
+el('sl-viscosity').addEventListener('input', (e) => {
+  state.subject.viscosityCoeff = parseFloat(e.target.value);
+  el('val-viscosity').textContent = `${state.subject.viscosityCoeff.toFixed(1)} N·m·s/rad`;
+});
 
 // Flexodeal Sliders
 el('sl-pennation').addEventListener('input', (e) => { state.flex.pennationDeg = parseFloat(e.target.value); updateFlexodealUI(); });
@@ -824,8 +834,11 @@ function buildScenarioSnapshot(label) {
     muscle: state.flex.muscleName,
     loadKg: state.subject.loadKg,
     fatigue: state.subject.fatigue,
+    passiveStiffness: state.subject.passiveStiffness,
+    viscosityCoeff: state.subject.viscosityCoeff,
     forceN: Number(bio.muscleForceN.toFixed(1)),
     torqueNm: Number(bio.jointTorqueNm.toFixed(1)),
+    viscoelasticTorqueNm: Number((bio.viscoelasticTorqueNm || 0).toFixed(1)),
     powerW: Number(bio.powerW.toFixed(1)),
     peakStressKpa: Number(pm.peakTearStressKpa.toFixed(1)),
     kt: Number(pm.stressFactorKt.toFixed(2)),
@@ -884,6 +897,7 @@ function renderCompareModal() {
       <tbody>
         ${dRow('Muscle Force', a.forceN, b.forceN, 'N')}
         ${dRow('Joint Torque', a.torqueNm, b.torqueNm, 'N·m')}
+        ${dRow('Viscoelastic τ', a.viscoelasticTorqueNm ?? 0, b.viscoelasticTorqueNm ?? 0, 'N·m', true)}
         ${dRow('Mechanical Power', a.powerW, b.powerW, 'W')}
         ${dRow('Peak Tear Stress', a.peakStressKpa, b.peakStressKpa, 'kPa', true)}
         ${dRow('Crack-Tip Kt', a.kt, b.kt, '×', true)}
@@ -953,6 +967,17 @@ el('json-file-input').addEventListener('change', (e) => {
       if (data.pathology) {
         state.pathology = { ...state.pathology, ...data.pathology };
         setFeMode(Boolean(state.pathology.enabled));
+      }
+      if (data.subject) {
+        state.subject = { ...state.subject, ...data.subject };
+        if (el('sl-stiffness')) {
+          el('sl-stiffness').value = state.subject.passiveStiffness;
+          el('val-stiffness').textContent = `${state.subject.passiveStiffness.toFixed(0)} N·m/rad`;
+        }
+        if (el('sl-viscosity')) {
+          el('sl-viscosity').value = state.subject.viscosityCoeff;
+          el('val-viscosity').textContent = `${state.subject.viscosityCoeff.toFixed(1)} N·m·s/rad`;
+        }
       }
       if (data.flex) {
         state.flex = { ...state.flex, ...data.flex };
@@ -1244,7 +1269,9 @@ function animate(now) {
     loadKg: state.subject.loadKg,
     bodyMassKg: state.subject.bodyMassKg,
     tempoSec: state.subject.tempoSec,
-    fatigue: state.subject.fatigue
+    fatigue: state.subject.fatigue,
+    passiveStiffness: state.subject.passiveStiffness,
+    viscosityCoeff: state.subject.viscosityCoeff
   });
   // Scale live force capacity by pathology retention when Pathology Sim is active
   if (state.pathology.enabled) {
@@ -1265,15 +1292,15 @@ function animate(now) {
     state.elapsedS * 0.7
   );
   sceneMgr.rig.applyActivationMap(bio.activationMap, state.flex.muscleName);
-  sceneMgr.rig.applyJoints(state.joints, bio.grfRatio);
+  sceneMgr.rig.applyJoints(state.joints, bio.grfRatio, dt);
   renderRomBars(rom);
 
-  // Sync interactive 3D volumetric FE tear mesh when visible
-  if (state.stageView === 'fe3d') {
+  // Sync interactive 3D volumetric FE tear mesh when visible or mid-transition
+  if (state.stageView === 'fe3d' || sceneMgr.stageTransition?.active) {
     sceneMgr.feMesh.rebuild(state.flex, state.pathology);
     sceneMgr.feMesh.updateAnimation(state.phase, bio.primaryAct, state.elapsedS, bio.grfRatio);
   }
-  sceneMgr.render(dt);
+  sceneMgr.render(dt, bio.grfRatio, bio.primaryAct);
 
   // Sync AI-free goniometer overlay against live 3D rig joint angle
   if (goniometer.enabled) {
@@ -1291,6 +1318,14 @@ function animate(now) {
   el('tel-grf').textContent = `${bio.grfRatio.toFixed(2)}×`;
   el('tel-alpha').textContent = `${bio.dynamicAlphaDeg.toFixed(1)}°`;
   el('tel-kcal').textContent = `${bio.metabolicRateKcalMin.toFixed(1)} kcal/m`;
+  const elEl = el('val-elastic-nm');
+  if (elEl) {
+    elEl.textContent = `${bio.passiveElasticTorqueNm.toFixed(1)} N·m`;
+    const visEl = el('val-viscous-nm');
+    visEl.textContent = `${bio.viscousRestraintTorqueNm.toFixed(1)} N·m`;
+    visEl.parentElement?.classList.toggle('active', bio.viscousRestraintTorqueNm > 0.2);
+    el('val-ve-total').textContent = `${bio.viscoelasticTorqueNm.toFixed(1)} N·m`;
+  }
 
   // Update Peak Strain-Rate Tendon Avulsion Alarm inside Flexodeal Pathology card
   if (state.pathology.enabled) {

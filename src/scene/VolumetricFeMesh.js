@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { computeVoxelDamageField } from '../simulation/flexodeal.js';
 
 /**
@@ -44,8 +45,9 @@ export class VolumetricFeMesh {
       metalness: 0.85
     });
 
-    this.voxGeo = new THREE.BoxGeometry(1, 1, 1);
-    this.stubGeo = new THREE.CylinderGeometry(0.012, 0.004, 0.14, 8);
+    // Chamfered hexahedral tissue voxel catches crisp clearcoat studio bevel highlights
+    this.voxGeo = new RoundedBoxGeometry(1, 1, 1, 2, 0.14);
+    this.stubGeo = new THREE.CylinderGeometry(0.013, 0.003, 0.15, 10);
     this.stubGeo.rotateZ(Math.PI / 2);
 
     this.voxelContainer = new THREE.Group();
@@ -54,32 +56,65 @@ export class VolumetricFeMesh {
     this.stubContainer = new THREE.Group();
     this.specimen.add(this.stubContainer);
 
-    // End clamp fixtures (proximal & distal MTJ markers)
-    this.proxPlate = new THREE.Mesh(new THREE.BoxGeometry(0.06, this.thickness + 0.06, this.width + 0.06), this.tendonPlateMat);
-    this.distPlate = new THREE.Mesh(new THREE.BoxGeometry(0.06, this.thickness + 0.06, this.width + 0.06), this.tendonPlateMat);
-    this.proxGrip = new THREE.Mesh(new THREE.BoxGeometry(0.09, this.thickness + 0.12, this.width + 0.12), this.gripMat);
-    this.distGrip = new THREE.Mesh(new THREE.BoxGeometry(0.09, this.thickness + 0.12, this.width + 0.12), this.gripMat);
-    this.proxPlate.position.x = -this.length * 0.5 - 0.03;
-    this.distPlate.position.x = this.length * 0.5 + 0.03;
-    this.proxGrip.position.x = -this.length * 0.5 - 0.105;
-    this.distGrip.position.x = this.length * 0.5 + 0.105;
+    // Sculpted chamfered end clamp fixtures (proximal & distal MTJ collars)
+    const plateGeo = new RoundedBoxGeometry(0.068, this.thickness + 0.07, this.width + 0.07, 2, 0.02);
+    const gripGeo = new RoundedBoxGeometry(0.095, this.thickness + 0.13, this.width + 0.13, 3, 0.03);
+    this.proxPlate = new THREE.Mesh(plateGeo, this.tendonPlateMat);
+    this.distPlate = new THREE.Mesh(plateGeo, this.tendonPlateMat);
+    this.proxGrip = new THREE.Mesh(gripGeo, this.gripMat);
+    this.distGrip = new THREE.Mesh(gripGeo, this.gripMat);
+    this.proxPlate.position.x = -this.length * 0.5 - 0.034;
+    this.distPlate.position.x = this.length * 0.5 + 0.034;
+    this.proxGrip.position.x = -this.length * 0.5 - 0.108;
+    this.distGrip.position.x = this.length * 0.5 + 0.108;
     this.specimen.add(this.proxPlate, this.distPlate, this.proxGrip, this.distGrip);
 
-    // Subtle aponeurosis guide rails
-    const railGeo = new THREE.BoxGeometry(this.length + 0.08, 0.018, this.width + 0.04);
+    // Machined cyan titanium caliper rings & anchor bolts flanking both MTJ fixtures
+    const caliperGeo = new THREE.TorusGeometry(Math.max(this.thickness, this.width) * 0.58, 0.007, 10, 48);
+    caliperGeo.rotateY(Math.PI / 2);
+    const caliperMat = new THREE.MeshStandardMaterial({
+      color: 0x38bdf8,
+      emissive: 0x0ea5e9,
+      emissiveIntensity: 0.48,
+      roughness: 0.22,
+      metalness: 0.88
+    });
+    const calL = new THREE.Mesh(caliperGeo, caliperMat);
+    const calR = new THREE.Mesh(caliperGeo, caliperMat);
+    calL.position.x = -this.length * 0.5 - 0.01;
+    calR.position.x = this.length * 0.5 + 0.01;
+    this.specimen.add(calL, calR);
+
+    // Subtle aponeurosis guide rails (chamfered collagen plates)
+    const railGeo = new RoundedBoxGeometry(this.length + 0.10, 0.022, this.width + 0.05, 2, 0.008);
     this.topApo = new THREE.Mesh(railGeo, this.tendonPlateMat);
     this.botApo = new THREE.Mesh(railGeo, this.tendonPlateMat);
-    this.topApo.position.y = this.thickness * 0.5 + 0.012;
-    this.botApo.position.y = -this.thickness * 0.5 - 0.012;
+    this.topApo.position.y = this.thickness * 0.5 + 0.014;
+    this.botApo.position.y = -this.thickness * 0.5 - 0.014;
     this.specimen.add(this.topApo, this.botApo);
 
-    // Epicenter laser beacon ring (shows clickable tear origin)
-    this.beacon = new THREE.Mesh(
-      new THREE.TorusGeometry(0.11, 0.008, 10, 32),
-      new THREE.MeshBasicMaterial({ color: 0xfb7185, transparent: true, opacity: 0.9 })
+    // Dual-ring glowing epicenter laser beacon showing clickable tear origin
+    this.beacon = new THREE.Group();
+    const outerBeacon = new THREE.Mesh(
+      new THREE.TorusGeometry(0.115, 0.0085, 10, 36),
+      new THREE.MeshBasicMaterial({ color: 0xfb7185, transparent: true, opacity: 0.92 })
     );
-    this.beacon.position.set(0, 0, this.width * 0.5 + 0.04);
+    const innerBeacon = new THREE.Mesh(
+      new THREE.TorusGeometry(0.068, 0.005, 8, 28),
+      new THREE.MeshBasicMaterial({ color: 0xfef08a, transparent: true, opacity: 0.85 })
+    );
+    this.beacon.add(outerBeacon, innerBeacon);
+    this.beacon.position.set(0, 0, this.width * 0.5 + 0.05);
     this.specimen.add(this.beacon);
+
+    // Sweeping translucent 3D stress-flow scanner ring traversing proximal -> distal MTJ
+    const flowGeo = new THREE.TorusGeometry(Math.max(this.thickness, this.width) * 0.54, 0.0055, 8, 48);
+    flowGeo.rotateY(Math.PI / 2);
+    this.stressFlowRing = new THREE.Mesh(
+      flowGeo,
+      new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.32, depthWrite: false })
+    );
+    this.specimen.add(this.stressFlowRing);
 
     // Wireframe outer bounding box for clinical FE reference
     const cage = new THREE.LineSegments(
@@ -88,9 +123,16 @@ export class VolumetricFeMesh {
     );
     this.specimen.add(cage);
 
+    this.assemblyT = 1.0;
+    this.activeLoc = 0.5;
+    this.activePath = false;
     this.nx = 12;
     this.ny = 6;
     this.nz = 5;
+  }
+
+  triggerAssembly() {
+    this.assemblyT = 0;
   }
 
   _clearVoxels() {
@@ -141,6 +183,9 @@ export class VolumetricFeMesh {
     const loc = pathology?.location || 0.5;
     this.beacon.visible = activePath;
     this.beacon.position.x = (loc - 0.5) * this.length;
+    this.activeLoc = loc;
+    this.activePath = activePath;
+    this.assemblyT = 0;
 
     const shear = Math.tan((flexParams.pennationDeg || 12) * Math.PI / 180) * 0.14;
 
@@ -224,11 +269,13 @@ export class VolumetricFeMesh {
           });
 
           const mesh = new THREE.Mesh(this.voxGeo, mat);
-          mesh.scale.set(dx * gap, dy * gap, dz * gap);
-          mesh.position.set(x + (v - 0.5) * shear * 0.35, y, z);
+          const baseScale = new THREE.Vector3(dx * gap, dy * gap, dz * gap);
+          const basePos = new THREE.Vector3(x + (v - 0.5) * shear * 0.35, y, z);
+          mesh.scale.copy(baseScale);
+          mesh.position.copy(basePos);
           mesh.castShadow = true;
           mesh.receiveShadow = true;
-          mesh.userData = { type: 'fe-voxel', uNorm: Number(u.toFixed(2)), dmg, crack };
+          mesh.userData = { type: 'fe-voxel', uNorm: Number(u.toFixed(2)), dmg, crack, baseScale, basePos };
           this.voxelContainer.add(mesh);
           this.voxels.push(mesh);
         }
@@ -238,19 +285,52 @@ export class VolumetricFeMesh {
 
   updateAnimation(phase = 0, activation = 0.5, elapsedS = 0, forceRatio = 1.0) {
     if (!this.group.visible) return;
-    // Live axial shortening + incompressible Poisson radial bulge
-    const strain = (0.5 - 0.5 * Math.cos(phase * Math.PI * 2)) * 0.16 * (0.4 + activation * 0.8);
+    // Live axial shortening + incompressible Poisson radial bulge + subtle helical pennation twist
+    const s = 0.5 - 0.5 * Math.cos(phase * Math.PI * 2);
+    const strain = s * 0.16 * (0.4 + activation * 0.8);
     const stretchX = 1.0 - strain;
     const bulgeYZ = 1.0 / Math.sqrt(Math.max(0.75, stretchX));
 
     this.specimen.scale.set(stretchX, bulgeYZ, bulgeYZ);
-    this.specimen.rotation.y = Math.sin(elapsedS * 0.22) * 0.06;
+    this.specimen.rotation.y = Math.sin(elapsedS * 0.34) * 0.11;
+    this.specimen.rotation.x = Math.sin(phase * Math.PI * 2) * 0.045 * (0.4 + activation * 0.6);
+    this.specimen.position.y = this.baseY + Math.sin(elapsedS * 1.3) * 0.018;
 
-    // Beacon pulse indicating active tear epicenter
+    // Staggered proximal -> distal wave voxel assembly animation
+    if (this.assemblyT < 1.0) {
+      this.assemblyT = Math.min(1.0, this.assemblyT + 0.032);
+      const tGlobal = this.assemblyT;
+      for (let i = 0; i < this.voxels.length; i++) {
+        const v = this.voxels[i];
+        const ud = v.userData;
+        const delay = ud.uNorm * 0.45;
+        const localT = Math.max(0, Math.min(1, (tGlobal - delay) / 0.55));
+        // Springy ease-out overshoot
+        const ease = 1 - Math.pow(1 - localT, 3) + Math.sin(localT * Math.PI) * 0.08 * (1 - localT);
+        v.scale.set(ud.baseScale.x * ease, ud.baseScale.y * ease, ud.baseScale.z * ease);
+        v.position.set(ud.basePos.x, ud.basePos.y + (1 - Math.min(1, localT)) * 0.08, ud.basePos.z);
+      }
+    }
+
+    // Sweeping translucent 3D stress-flow ring highlights tear epicenter proximity
+    if (this.stressFlowRing) {
+      const scanU = (elapsedS * (0.38 + activation * 0.25)) % 1;
+      this.stressFlowRing.position.x = (scanU - 0.5) * this.length;
+      const distTear = Math.abs(scanU - this.activeLoc);
+      const nearTear = this.activePath && distTear < 0.14;
+      const rPulse = nearTear ? 1.08 + 0.06 * Math.sin(elapsedS * 16) : 1.0;
+      this.stressFlowRing.scale.set(1, rPulse, rPulse);
+      this.stressFlowRing.material.color.setHex(nearTear ? 0xfb7185 : 0x38bdf8);
+      this.stressFlowRing.material.opacity = nearTear ? 0.68 : 0.24;
+    }
+
+    // Dual-ring counter-rotating beacon indicating active tear epicenter
     if (this.beacon.visible) {
-      const pulse = 1.0 + 0.12 * Math.sin(elapsedS * 5.0);
+      const pulse = 1.0 + 0.14 * Math.sin(elapsedS * 5.0);
       this.beacon.scale.set(pulse, pulse, 1);
-      this.beacon.material.opacity = 0.55 + 0.35 * Math.sin(elapsedS * 5.0);
+      this.beacon.children[0].rotation.z = elapsedS * 0.8;
+      this.beacon.children[1].rotation.z = -elapsedS * 1.4;
+      this.beacon.children[0].material.opacity = 0.55 + 0.35 * Math.sin(elapsedS * 5.0);
     }
 
     // Subtle tension tint on aponeurosis end-plates

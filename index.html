@@ -237,6 +237,20 @@
               <div class="slider-label"><span>Neuromuscular Fatigue</span><strong id="val-fatigue">0%</strong></div>
               <input id="sl-fatigue" type="range" min="0" max="100" step="5" value="0" />
             </div>
+            <div class="pro-subhead">Viscoelastic Ligament Restraint</div>
+            <div class="slider-row">
+              <div class="slider-label"><span>Passive Joint Stiffness (K<sub>p</sub>)</span><strong id="val-stiffness">18 N·m/rad</strong></div>
+              <input id="sl-stiffness" type="range" min="0" max="80" step="2" value="18" />
+            </div>
+            <div class="slider-row">
+              <div class="slider-label"><span>Viscosity Coefficient (C<sub>v</sub>)</span><strong id="val-viscosity">4.0 N·m·s/rad</strong></div>
+              <input id="sl-viscosity" type="range" min="0" max="25" step="0.5" value="4.0" />
+            </div>
+            <div class="kpi-grid cols-3">
+              <div class="kpi"><span>Elastic τ<sub>p</sub></span><strong id="val-elastic-nm">0.0 N·m</strong></div>
+              <div class="kpi visco"><span>Ecc. Damp τ<sub>v</sub></span><strong id="val-viscous-nm">0.0 N·m</strong></div>
+              <div class="kpi"><span>Total τ<sub>ve</sub></span><strong id="val-ve-total">0.0 N·m</strong></div>
+            </div>
           </div>
         </details>
 

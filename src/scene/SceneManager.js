@@ -84,10 +84,22 @@ export class SceneManager {
     this.controls.maxPolarAngle = Math.PI * 0.495;
     this.controls.update();
 
+    this.camTransition = null;
     this.camTarget = null;
     this.controls.addEventListener('start', () => {
+      this.camTransition = null;
       this.camTarget = null;
     });
+
+    this.stageTime = 0;
+    this.stageTransition = {
+      active: false,
+      toFe: false,
+      progress: 1.0
+    };
+    this.stageAnimRefs = { rings: [], waveRing: null };
+    this._arcPos = new THREE.Vector3();
+    this._arcTgt = new THREE.Vector3();
 
     this._setupLighting();
     this._setupStudioStage();
@@ -280,13 +292,95 @@ export class SceneManager {
     plinthRing.rotation.x = -Math.PI / 2;
     plinthRing.position.y = 0.005;
     this.scene.add(plinthRing);
+
+    // Sculpted dual-tier anodized studio dais plinth (subtle bevel & light-guide collar)
+    const daisOuterMat = new THREE.MeshStandardMaterial({
+      color: 0x0b1322,
+      roughness: 0.34,
+      metalness: 0.78
+    });
+    const daisInner = new THREE.Mesh(new THREE.CylinderGeometry(0.84, 0.90, 0.018, 72), daisOuterMat);
+    daisInner.position.y = -0.009;
+    daisInner.receiveShadow = true;
+    this.scene.add(daisInner);
+
+    const daisCollar = new THREE.Mesh(
+      new THREE.TorusGeometry(0.885, 0.0085, 12, 96),
+      new THREE.MeshStandardMaterial({
+        color: 0x38bdf8,
+        emissive: 0x0ea5e9,
+        emissiveIntensity: 0.55,
+        roughness: 0.2,
+        metalness: 0.85
+      })
+    );
+    daisCollar.rotation.x = Math.PI / 2;
+    daisCollar.position.y = 0.002;
+    this.scene.add(daisCollar);
+
+    // Counter-rotating precision goniometric arc rings floating just above dais
+    const makeArcRing = (radius, tube, arcLen, color, y, speed, tiltX = 0) => {
+      const m = new THREE.Mesh(
+        new THREE.TorusGeometry(radius, tube, 8, 64, arcLen),
+        new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.34 })
+      );
+      m.rotation.x = Math.PI / 2 + tiltX;
+      m.position.y = y;
+      this.scene.add(m);
+      this.stageAnimRefs.rings.push({ mesh: m, speed });
+    };
+    makeArcRing(0.98, 0.0038, Math.PI * 0.52, '#38bdf8', 0.014, 0.22);
+    makeArcRing(0.98, 0.0038, Math.PI * 0.52, '#38bdf8', 0.014, 0.22);
+    this.stageAnimRefs.rings[1].mesh.rotation.z = Math.PI;
+    makeArcRing(1.12, 0.0028, Math.PI * 0.36, '#a78bfa', 0.020, -0.16);
+    makeArcRing(1.12, 0.0028, Math.PI * 0.36, '#a78bfa', 0.020, -0.16);
+    this.stageAnimRefs.rings[3].mesh.rotation.z = Math.PI;
+
+    // Load-reactive radial energy pulse ring on plinth floor
+    const waveRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.46, 0.485, 64),
+      new THREE.MeshBasicMaterial({ color: '#38bdf8', transparent: true, opacity: 0.24, side: THREE.DoubleSide, depthWrite: false })
+    );
+    waveRing.rotation.x = -Math.PI / 2;
+    waveRing.position.y = 0.007;
+    this.scene.add(waveRing);
+    this.stageAnimRefs.waveRing = waveRing;
+
+    // Subtle elevated architectural studio depth halo (real GPUs only)
+    if (!this.isSoftwareGl) {
+      const upperHalo = new THREE.Mesh(
+        new THREE.TorusGeometry(2.35, 0.004, 8, 96),
+        new THREE.MeshBasicMaterial({ color: '#1e3a5f', transparent: true, opacity: 0.28 })
+      );
+      upperHalo.rotation.x = Math.PI / 2;
+      upperHalo.position.y = 2.42;
+      this.scene.add(upperHalo);
+      this.stageAnimRefs.rings.push({ mesh: upperHalo, speed: 0.04 });
+    }
   }
 
   setSceneView(view = 'rig') {
-    this.sceneView = view;
     const isFe = view === 'fe3d';
-    this.rig.root.visible = !isFe;
-    this.feMesh.setVisible(isFe);
+    const changed = view !== this.sceneView;
+    this.sceneView = view;
+
+    if (!changed) {
+      this.rig.root.visible = !isFe;
+      this.feMesh.setVisible(isFe);
+      return;
+    }
+
+    // Launch smooth 3D morph transition (scale + elevation + subtle spin)
+    this.rig.root.visible = true;
+    this.feMesh.setVisible(true);
+    if (isFe && typeof this.feMesh.triggerAssembly === 'function') {
+      this.feMesh.triggerAssembly();
+    }
+    this.stageTransition = {
+      active: true,
+      toFe: isFe,
+      progress: 0
+    };
     this.setCameraPreset(isFe ? 'fe3d' : 'iso');
   }
 
@@ -342,10 +436,18 @@ export class SceneManager {
 
   setCameraPreset(preset) {
     const p = CAMERA_PRESETS[preset] || CAMERA_PRESETS.iso;
-    this.camTarget = {
-      pos: new THREE.Vector3(...p.pos),
-      target: new THREE.Vector3(...p.target)
+    const endPos = new THREE.Vector3(...p.pos);
+    const endTgt = new THREE.Vector3(...p.target);
+    this.camTransition = {
+      t: 0,
+      dur: this.isSoftwareGl ? 0.35 : 0.72,
+      startPos: this.camera.position.clone(),
+      endPos,
+      startTgt: this.controls.target.clone(),
+      endTgt,
+      arcLift: Math.min(0.42, this.camera.position.distanceTo(endPos) * 0.14)
     };
+    this.camTarget = null;
   }
 
   resize() {
@@ -356,21 +458,92 @@ export class SceneManager {
     this.renderer.setSize(w, h, false);
   }
 
-  render(dt = 0.016) {
-    if (this.camTarget) {
-      const lambda = 7.5;
-      this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, this.camTarget.pos.x, lambda, dt);
-      this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, this.camTarget.pos.y, lambda, dt);
-      this.camera.position.z = THREE.MathUtils.damp(this.camera.position.z, this.camTarget.pos.z, lambda, dt);
-      this.controls.target.x = THREE.MathUtils.damp(this.controls.target.x, this.camTarget.target.x, lambda, dt);
-      this.controls.target.y = THREE.MathUtils.damp(this.controls.target.y, this.camTarget.target.y, lambda, dt);
-      this.controls.target.z = THREE.MathUtils.damp(this.controls.target.z, this.camTarget.target.z, lambda, dt);
+  render(dt = 0.016, forceRatio = 1.0, activation = 0.3) {
+    const safeDt = Math.min(dt, 0.05);
+    this.stageTime += safeDt;
 
-      if (this.camera.position.distanceTo(this.camTarget.pos) < 0.006 &&
-          this.controls.target.distanceTo(this.camTarget.target) < 0.006) {
-        this.camTarget = null;
+    // 1. Curved crane-arc camera swoop transition
+    if (this.camTransition) {
+      const tr = this.camTransition;
+      tr.t = Math.min(1, tr.t + safeDt / tr.dur);
+      // Smooth cubic ease-out
+      const e = 1 - Math.pow(1 - tr.t, 3);
+      // Spherical-style gentle orbital curve lift at midpoint
+      const lift = Math.sin(tr.t * Math.PI) * tr.arcLift;
+      this._arcPos.lerpVectors(tr.startPos, tr.endPos, e);
+      // Keep distance slightly swooped outward when passing around the figure
+      const horizStart = Math.hypot(tr.startPos.x - tr.startTgt.x, tr.startPos.z - tr.startTgt.z);
+      const horizEnd = Math.hypot(tr.endPos.x - tr.endTgt.x, tr.endPos.z - tr.endTgt.z);
+      const curHoriz = Math.hypot(this._arcPos.x - tr.endTgt.x, this._arcPos.z - tr.endTgt.z);
+      const targetHoriz = THREE.MathUtils.lerp(horizStart, horizEnd, e);
+      if (curHoriz > 0.05 && targetHoriz > 0.05) {
+        const s = targetHoriz / curHoriz;
+        this._arcPos.x = tr.endTgt.x + (this._arcPos.x - tr.endTgt.x) * s;
+        this._arcPos.z = tr.endTgt.z + (this._arcPos.z - tr.endTgt.z) * s;
+      }
+      this._arcPos.y += lift;
+      this._arcTgt.lerpVectors(tr.startTgt, tr.endTgt, e);
+      this.camera.position.copy(this._arcPos);
+      this.controls.target.copy(this._arcTgt);
+      if (tr.t >= 1) this.camTransition = null;
+    }
+
+    // 2. Smooth 3D Rig ↔ Volumetric FE morph transition
+    if (this.stageTransition.active) {
+      const st = this.stageTransition;
+      st.progress = Math.min(1, st.progress + safeDt * 1.9);
+      const u = st.progress;
+      const easeIn = u * u * u;
+      const easeOut = 1 - Math.pow(1 - u, 3);
+      // Subtle elastic settle for arriving 3D subject
+      const arriveScale = st.toFe
+        ? (0.25 + 0.75 * easeOut + Math.sin(u * Math.PI) * 0.04)
+        : (0.45 + 0.55 * easeOut);
+      const departScale = Math.max(0.01, 1 - easeIn * 0.78);
+
+      if (st.toFe) {
+        this.rig.root.scale.setScalar(departScale);
+        this.rig.root.position.y = -easeIn * 0.16;
+        this.rig.root.rotation.y = easeIn * 0.55;
+        this.feMesh.group.scale.setScalar(arriveScale);
+        this.feMesh.group.position.y = (1 - easeOut) * 0.18;
+        this.feMesh.group.rotation.y = -(1 - easeOut) * 0.45;
+      } else {
+        this.feMesh.group.scale.setScalar(departScale);
+        this.feMesh.group.position.y = easeIn * 0.18;
+        this.feMesh.group.rotation.y = easeIn * 0.48;
+        this.rig.root.scale.setScalar(arriveScale);
+        this.rig.root.position.y = -(1 - easeOut) * 0.14;
+        this.rig.root.rotation.y = -(1 - easeOut) * 0.45;
+      }
+
+      if (st.progress >= 1) {
+        st.active = false;
+        this.rig.root.scale.setScalar(1);
+        this.rig.root.position.y = 0;
+        this.rig.root.rotation.y = 0;
+        this.rig.root.visible = !st.toFe;
+        this.feMesh.group.scale.setScalar(1);
+        this.feMesh.group.position.y = 0;
+        this.feMesh.group.rotation.y = 0;
+        this.feMesh.setVisible(st.toFe);
       }
     }
+
+    // 3. Animated counter-rotating studio calibration rings & load-breathing wave pulse
+    const spdMult = 1.0 + Math.min(1.5, Math.max(0, forceRatio - 0.9) * 0.8 + activation * 0.6);
+    for (let i = 0; i < this.stageAnimRefs.rings.length; i++) {
+      const r = this.stageAnimRefs.rings[i];
+      r.mesh.rotation.z += r.speed * spdMult * safeDt;
+    }
+    if (this.stageAnimRefs.waveRing) {
+      const cycle = (this.stageTime * (0.42 + activation * 0.35)) % 1;
+      const wScale = 0.72 + cycle * 1.48;
+      this.stageAnimRefs.waveRing.scale.set(wScale, wScale, 1);
+      this.stageAnimRefs.waveRing.material.opacity = (1 - cycle) * (0.14 + Math.min(0.26, activation * 0.24));
+      this.stageAnimRefs.waveRing.material.color.setHex(forceRatio > 1.32 ? 0xfb7185 : (forceRatio > 1.12 ? 0xf59e0b : 0x38bdf8));
+    }
+
     this.controls.update();
     this.renderer.render(this.scene, this.camera);
   }
