@@ -1,7 +1,10 @@
 import { loadExercises } from './data/exercises.js';
 import {
   computeFlexodealKinematics,
+  computePathologyMetrics,
+  PATHOLOGY_PRESETS,
   buildParameterFile,
+  buildDamageFieldFile,
   buildActivationFile,
   buildStrainFile,
   buildMarkersFile,
@@ -16,6 +19,7 @@ import {
   drawEmgOscilloscope
 } from './simulation/biomechanics.js';
 import { SceneManager } from './scene/SceneManager.js';
+import { computeEmgSpectrum, mountEmgSpectrum } from './components/EmgSpectrumChart.jsx';
 
 const SNAPSHOT_KEY = 'kinesim_snapshots_v3';
 
@@ -74,6 +78,15 @@ const state = {
     refinements: 3,
     timeSteps: 200,
     durationS: 2.0
+  },
+  pathology: {
+    enabled: false,
+    preset: 'grade2',
+    type: 'partial_tear',
+    severity: 0.62,
+    location: 0.48,
+    microTrauma: 0.42,
+    cycles: 0
   },
   lastBio: null,
   history: [],
@@ -213,6 +226,8 @@ function activateExercise(ex) {
 
 function updateFlexodealUI() {
   const kin = computeFlexodealKinematics(state.flex);
+  const pm = computePathologyMetrics(state.flex, kin, state.pathology);
+
   el('val-pennation').textContent = `${state.flex.pennationDeg.toFixed(1)}°`;
   el('val-length').textContent = `${state.flex.lengthM.toFixed(3)} m`;
   el('val-width').textContent = `${state.flex.widthM.toFixed(3)} m`;
@@ -227,7 +242,26 @@ function updateFlexodealUI() {
   el('kpi-lf').textContent = `${kin.fiberLengthM.toFixed(3)} m`;
   el('kpi-pcsa').textContent = `${kin.pcsaCm2.toFixed(1)} cm²`;
   el('kpi-vol').textContent = `${kin.volumeCm3.toFixed(0)} cm³`;
-  el('kpi-force').textContent = `${kin.peakForceN.toFixed(0)} N`;
+  el('kpi-force').textContent = `${(state.pathology.enabled ? pm.residualForceN : kin.peakForceN).toFixed(0)} N`;
+
+  // Update Pathology KPI card
+  el('val-p-sev').textContent = `${Math.round(state.pathology.severity * 100)}%`;
+  el('val-p-loc').textContent = `${Math.round(state.pathology.location * 100)}%`;
+  el('val-p-fat').textContent = `${Math.round(state.pathology.microTrauma * 100)}%`;
+  el('path-cycles').textContent = `${state.pathology.cycles}`;
+  el('path-dmg').textContent = `${pm.damagedPct.toFixed(1)}%`;
+  el('path-stress').textContent = `${pm.peakTearStressKpa.toFixed(0)} kPa`;
+  el('path-loss').textContent = `-${pm.forceLossPct.toFixed(0)}%`;
+  el('path-kt').textContent = `${pm.stressFactorKt.toFixed(2)}×`;
+  el('path-grade').textContent = pm.gradeLabel.split(' (')[0];
+  el('path-heal').textContent = `${pm.recoveryWeeks} wks`;
+  const rBadge = el('path-risk-badge');
+  rBadge.textContent = pm.riskLevel;
+  rBadge.className = `risk-pill ${pm.riskLevel.toLowerCase()}`;
+
+  const presetObj = PATHOLOGY_PRESETS[state.pathology.preset];
+  if (presetObj) el('path-note').textContent = presetObj.note;
+
   return kin;
 }
 
@@ -432,6 +466,75 @@ el('sl-strain').addEventListener('input', (e) => { state.flex.maxStrain = parseF
 el('sl-tension').addEventListener('input', (e) => { state.flex.specificTensionKpa = parseFloat(e.target.value); updateFlexodealUI(); });
 el('sl-refine').addEventListener('input', (e) => { state.flex.refinements = parseInt(e.target.value, 10); updateFlexodealUI(); });
 
+// Pathology Mode Toggle & Controls
+function applyPathologyPreset(key) {
+  const p = PATHOLOGY_PRESETS[key] || PATHOLOGY_PRESETS.grade2;
+  state.pathology.preset = key;
+  state.pathology.type = p.type;
+  state.pathology.severity = p.severity;
+  state.pathology.location = p.location;
+  state.pathology.microTrauma = p.microTrauma;
+  el('sl-p-sev').value = p.severity;
+  el('sl-p-loc').value = p.location;
+  el('sl-p-fat').value = p.microTrauma;
+  updateFlexodealUI();
+}
+
+document.querySelectorAll('[data-femode]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('[data-femode]').forEach((b) => b.classList.remove('active'));
+    btn.classList.add('active');
+    const isPath = btn.dataset.femode === 'pathology';
+    state.pathology.enabled = isPath;
+    el('pathology-card').style.display = isPath ? 'flex' : 'none';
+    el('voxel-canvas').classList.toggle('path-active', isPath);
+    if (isPath && state.pathology.type === 'none') {
+      applyPathologyPreset(el('path-preset').value || 'grade2');
+    } else {
+      updateFlexodealUI();
+    }
+  });
+});
+
+el('path-preset').addEventListener('change', (e) => applyPathologyPreset(e.target.value));
+el('sl-p-sev').addEventListener('input', (e) => { state.pathology.severity = parseFloat(e.target.value); updateFlexodealUI(); });
+el('sl-p-loc').addEventListener('input', (e) => { state.pathology.location = parseFloat(e.target.value); updateFlexodealUI(); });
+el('sl-p-fat').addEventListener('input', (e) => { state.pathology.microTrauma = parseFloat(e.target.value); updateFlexodealUI(); });
+
+el('btn-acc-reps').addEventListener('click', () => {
+  if (state.pathology.type === 'none') {
+    el('path-preset').value = 'fatigue';
+    applyPathologyPreset('fatigue');
+  }
+  state.pathology.cycles += 10;
+  // Cumulative cyclic strain rule: higher load & max strain accelerate micro-trauma
+  const strainFactor = 0.05 + (state.flex.maxStrain * 0.14) + (state.subject.loadKg / 900);
+  state.pathology.microTrauma = Math.min(1, state.pathology.microTrauma + strainFactor);
+  state.pathology.severity = Math.min(1, state.pathology.severity + strainFactor * 0.65);
+  el('sl-p-fat').value = state.pathology.microTrauma;
+  el('sl-p-sev').value = state.pathology.severity;
+  updateFlexodealUI();
+});
+
+el('btn-reset-dmg').addEventListener('click', () => {
+  state.pathology.cycles = 0;
+  state.pathology.severity = 0;
+  state.pathology.microTrauma = 0;
+  el('sl-p-sev').value = 0;
+  el('sl-p-fat').value = 0;
+  updateFlexodealUI();
+});
+
+// Click directly inside voxel FE mesh canvas to relocate tear epicenter
+el('voxel-canvas').addEventListener('click', (e) => {
+  if (!state.pathology.enabled) return;
+  const rect = e.target.getBoundingClientRect();
+  const u = Math.min(0.9, Math.max(0.1, (e.clientX - rect.left - 24) / Math.max(1, rect.width - 48)));
+  state.pathology.location = Number(u.toFixed(2));
+  el('sl-p-loc').value = state.pathology.location;
+  updateFlexodealUI();
+});
+
 // Joint sliders
 ['shoulderR', 'shoulderAbdR', 'elbowR', 'hipR', 'kneeR', 'spine'].forEach((k) => {
   el(`j-${k}`).addEventListener('input', (e) => {
@@ -474,17 +577,25 @@ el('exp-zip').addEventListener('click', async () => {
   const prev = btn.textContent;
   btn.textContent = 'Generating ZIP…';
   try {
-    await downloadFlexodealZip(state.flex);
+    await downloadFlexodealZip(state.flex, state.pathology);
     btn.textContent = 'Downloaded ZIP ✓';
   } catch {
-    // Client-side fallback if offline
     const kin = computeFlexodealKinematics(state.flex);
-    downloadTextFile('parameters.prm', buildParameterFile(state.flex, kin));
+    const pm = computePathologyMetrics(state.flex, kin, state.pathology);
+    downloadTextFile('parameters.prm', buildParameterFile(state.flex, kin, state.pathology, pm));
     btn.textContent = 'Exported .prm (fallback)';
   }
   setTimeout(() => (btn.textContent = prev), 1400);
 });
-el('exp-prm').addEventListener('click', () => downloadTextFile('parameters.prm', buildParameterFile(state.flex, computeFlexodealKinematics(state.flex))));
+el('exp-prm').addEventListener('click', () => {
+  const kin = computeFlexodealKinematics(state.flex);
+  const pm = computePathologyMetrics(state.flex, kin, state.pathology);
+  downloadTextFile('parameters.prm', buildParameterFile(state.flex, kin, state.pathology, pm));
+});
+el('exp-dmg').addEventListener('click', () => {
+  const kin = computeFlexodealKinematics(state.flex);
+  downloadTextFile('damage_field.dat', buildDamageFieldFile(state.flex, kin, state.pathology));
+});
 el('exp-act').addEventListener('click', () => downloadTextFile('activation.dat', buildActivationFile(state.flex)));
 el('exp-str').addEventListener('click', () => downloadTextFile('bdy_strain.dat', buildStrainFile(state.flex)));
 el('exp-mrk').addEventListener('click', () => downloadTextFile('markers.dat', buildMarkersFile(state.flex)));
@@ -573,6 +684,7 @@ let lastTime = performance.now();
 let frames = 0;
 let fpsTimer = 0;
 let sampleTimer = 0;
+let spectrumTimer = 0.2;
 
 function animate(now) {
   requestAnimationFrame(animate);
@@ -604,6 +716,7 @@ function animate(now) {
 
   // Compute real-time Hill-type biomechanics & Flexodeal kinematics
   const kin = computeFlexodealKinematics(state.flex);
+  const pathMetrics = computePathologyMetrics(state.flex, kin, state.pathology);
   const bio = evaluateBiomechanics({
     exercise: state.activeExercise,
     flex: state.flex,
@@ -614,9 +727,18 @@ function animate(now) {
     tempoSec: state.subject.tempoSec,
     fatigue: state.subject.fatigue
   });
+  // Scale live force capacity by pathology retention when Pathology Sim is active
+  if (state.pathology.enabled) {
+    bio.muscleForceN *= pathMetrics.forceRetention;
+  }
   state.lastBio = bio;
 
-  // Apply multi-muscle heatmap + deformation + joints + GRF vectors
+  // Apply multi-muscle heatmap + 3D pathology trauma alert overlay + joints + GRF vectors
+  sceneMgr.rig.setPathologyOverlay(
+    state.pathology.enabled && state.pathology.type !== 'none',
+    Math.max(state.pathology.severity, state.pathology.microTrauma * 0.7),
+    state.elapsedS * 0.7
+  );
   sceneMgr.rig.applyActivationMap(bio.activationMap, state.flex.muscleName);
   sceneMgr.rig.applyJoints(state.joints, bio.grfRatio);
   sceneMgr.render(dt);
@@ -658,6 +780,22 @@ function animate(now) {
   // Render active diagnostic canvases
   drawEmgOscilloscope(el('emg-canvas'), state.history, state.flex.muscleName);
   drawHillCurves(el('hill-canvas'), bio);
-  drawVoxelSchematic(el('voxel-canvas'), state.flex, kin, state.phase, bio.primaryAct);
+  drawVoxelSchematic(el('voxel-canvas'), state.flex, kin, state.phase, bio.primaryAct, state.pathology);
+
+  // Update Recharts spectral EMG PSD (~10 Hz for smooth 60 FPS WebGL)
+  spectrumTimer += dt;
+  if (spectrumTimer >= 0.1) {
+    spectrumTimer = 0;
+    const spectrum = computeEmgSpectrum({
+      primaryAct: bio.primaryAct,
+      loadKg: state.subject.loadKg,
+      fatigue: state.subject.fatigue,
+      pathologyActive: state.pathology.enabled && state.pathology.type !== 'none',
+      pathologySeverity: state.pathology.severity,
+      contractionPhase: bio.contractionPhase,
+      elapsedS: state.elapsedS
+    });
+    mountEmgSpectrum(el('emg-spectrum-root'), spectrum);
+  }
 }
 requestAnimationFrame(animate);

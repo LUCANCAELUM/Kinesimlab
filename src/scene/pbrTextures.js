@@ -7,14 +7,22 @@ function createCanvas(w = 512, h = 512) {
   return c;
 }
 
+function seededRandom(seed) {
+  let s = seed % 2147483647;
+  if (s <= 0) s += 2147483646;
+  return () => {
+    s = (s * 16807) % 2147483647;
+    return (s - 1) / 2147483646;
+  };
+}
+
 /**
- * Generates tangent-space normal map from a grayscale height canvas.
+ * Generates crisp tangent-space normal map from a grayscale height canvas.
  */
-function heightToNormalMap(heightCanvas, strength = 2.4) {
+function heightToNormalMap(heightCanvas, strength = 3.2) {
   const w = heightCanvas.width;
   const h = heightCanvas.height;
-  const srcCtx = heightCanvas.getContext('2d');
-  const src = srcCtx.getImageData(0, 0, w, h).data;
+  const src = heightCanvas.getContext('2d').getImageData(0, 0, w, h).data;
 
   const normalC = createCanvas(w, h);
   const dstCtx = normalC.getContext('2d');
@@ -29,19 +37,24 @@ function heightToNormalMap(heightCanvas, strength = 2.4) {
 
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
+      // Sobel-like weighted kernel for clean organic curvature
+      const tl = sample(x - 1, y - 1);
+      const t = sample(x, y - 1);
+      const tr = sample(x + 1, y - 1);
       const l = sample(x - 1, y);
       const r = sample(x + 1, y);
-      const t = sample(x, y - 1);
+      const bl = sample(x - 1, y + 1);
       const b = sample(x, y + 1);
+      const br = sample(x + 1, y + 1);
 
-      const dx = (l - r) * strength;
-      const dy = (t - b) * strength;
+      const dx = (tr + 2 * r + br - (tl + 2 * l + bl)) * strength * 0.25;
+      const dy = (bl + 2 * b + br - (tl + 2 * t + tr)) * strength * 0.25;
       const dz = 1.0;
       const invLen = 1.0 / Math.sqrt(dx * dx + dy * dy + dz * dz);
 
       const idx = (y * w + x) * 4;
-      dst[idx] = Math.round((dx * invLen * 0.5 + 0.5) * 255);
-      dst[idx + 1] = Math.round((dy * invLen * 0.5 + 0.5) * 255);
+      dst[idx] = Math.round((-dx * invLen * 0.5 + 0.5) * 255);
+      dst[idx + 1] = Math.round((-dy * invLen * 0.5 + 0.5) * 255);
       dst[idx + 2] = Math.round((dz * invLen * 0.5 + 0.5) * 255);
       dst[idx + 3] = 255;
     }
@@ -54,12 +67,205 @@ function heightToNormalMap(heightCanvas, strength = 2.4) {
 }
 
 /**
- * High-resolution procedural striated skeletal muscle fiber PBR texture set:
- * albedo (with epimysium fascia bands & aponeurosis collar fade),
- * tangent-space normalMap, and roughnessMap.
+ * 1024x1024 hyper-realistic striated skeletal muscle PBR texture suite:
+ * - Albedo: rich arterial crimson, dark venous valleys, glistening fascia septa,
+ *   branching micro-capillaries, feathered serrated aponeurosis tendon caps
+ * - NormalMap: sharp Sobel tangent-space fascicle bundle relief
+ * - RoughnessMap: wet epimysium glossy crests vs satin connective valleys
+ * - AoMap: deep crevice occlusion between muscle bundles
  */
-export function createMuscleFiberTextures() {
+export function createMuscleFiberTextures(maxAnisotropy = 8) {
+  const size = 1024;
+  const rand = seededRandom(4207);
+
+  const albedoC = createCanvas(size, size);
+  const heightC = createCanvas(size, size);
+  const roughC = createCanvas(size, size);
+  const aoC = createCanvas(size, size);
+
+  const aCtx = albedoC.getContext('2d');
+  const hCtx = heightC.getContext('2d');
+  const rCtx = roughC.getContext('2d');
+  const oCtx = aoC.getContext('2d');
+
+  // Deep realistic meat/muscle tissue base (warm arterial core, rich deep shadow edges)
+  const baseGrad = aCtx.createLinearGradient(0, 0, size, 0);
+  baseGrad.addColorStop(0.0, '#5a1015');
+  baseGrad.addColorStop(0.2, '#8b191f');
+  baseGrad.addColorStop(0.42, '#b0242b');
+  baseGrad.addColorStop(0.56, '#9c1e24');
+  baseGrad.addColorStop(0.78, '#7e151b');
+  baseGrad.addColorStop(1.0, '#5a1015');
+  aCtx.fillStyle = baseGrad;
+  aCtx.fillRect(0, 0, size, size);
+
+  hCtx.fillStyle = '#808080';
+  hCtx.fillRect(0, 0, size, size);
+
+  rCtx.fillStyle = '#626262'; // fairly wet satin tissue baseline
+  rCtx.fillRect(0, 0, size, size);
+
+  oCtx.fillStyle = '#e8e8e8';
+  oCtx.fillRect(0, 0, size, size);
+
+  // Macro fascicle ridges (18 bold plump rounded muscle bundles across circumference)
+  const macroBundles = 18;
+  for (let i = 0; i < macroBundles; i++) {
+    const u0 = i / macroBundles;
+    const xCenter = (u0 + 0.5 / macroBundles) * size;
+    const bw = size / macroBundles;
+
+    const gH = hCtx.createLinearGradient(xCenter - bw * 0.5, 0, xCenter + bw * 0.5, 0);
+    gH.addColorStop(0.0, '#181818');
+    gH.addColorStop(0.18, '#7c7c7c');
+    gH.addColorStop(0.5, '#f2f2f2');
+    gH.addColorStop(0.82, '#7c7c7c');
+    gH.addColorStop(1.0, '#181818');
+    hCtx.fillStyle = gH;
+    hCtx.globalAlpha = 0.72;
+    hCtx.fillRect(xCenter - bw * 0.5, 0, bw, size);
+
+    const gA = aCtx.createLinearGradient(xCenter - bw * 0.5, 0, xCenter + bw * 0.5, 0);
+    gA.addColorStop(0.0, 'rgba(34, 3, 6, 0.55)');
+    gA.addColorStop(0.18, 'rgba(175, 42, 46, 0.08)');
+    gA.addColorStop(0.5, 'rgba(218, 68, 62, 0.22)');
+    gA.addColorStop(0.82, 'rgba(165, 36, 40, 0.08)');
+    gA.addColorStop(1.0, 'rgba(34, 3, 6, 0.55)');
+    aCtx.fillStyle = gA;
+    aCtx.fillRect(xCenter - bw * 0.5, 0, bw, size);
+
+    // AO darkens inter-bundle valleys
+    const gO = oCtx.createLinearGradient(xCenter - bw * 0.5, 0, xCenter + bw * 0.5, 0);
+    gO.addColorStop(0.0, 'rgba(55, 55, 55, 0.85)');
+    gO.addColorStop(0.22, 'rgba(240, 240, 240, 0.05)');
+    gO.addColorStop(0.78, 'rgba(240, 240, 240, 0.05)');
+    gO.addColorStop(1.0, 'rgba(55, 55, 55, 0.85)');
+    oCtx.fillStyle = gO;
+    oCtx.fillRect(xCenter - bw * 0.5, 0, bw, size);
+  }
+  hCtx.globalAlpha = 1.0;
+
+  // Fine myofibril individual strands (360 curved organic lines)
+  const strandCount = 360;
+  for (let i = 0; i < strandCount; i++) {
+    const xBase = (i / strandCount) * size;
+    const isFascia = i % 20 === 0 || rand() > 0.94;
+    const isDeep = i % 20 === 10;
+    const freq = 0.008 + rand() * 0.008;
+    const amp = 1.8 + rand() * 2.8;
+    const ph = rand() * Math.PI * 2;
+    const lw = isFascia ? (1.4 + rand() * 2.1) : (1.1 + rand() * 1.4);
+
+    aCtx.beginPath();
+    hCtx.beginPath();
+    rCtx.beginPath();
+    for (let y = 0; y <= size; y += 24) {
+      const px = xBase + Math.sin(y * freq + ph) * amp;
+      if (y === 0) {
+        aCtx.moveTo(px, y); hCtx.moveTo(px, y); rCtx.moveTo(px, y);
+      } else {
+        aCtx.lineTo(px, y); hCtx.lineTo(px, y); rCtx.lineTo(px, y);
+      }
+    }
+
+    if (isFascia) {
+      // Silvery-pink glistening endomysium connective fiber
+      aCtx.strokeStyle = `rgba(242, 212, 200, ${0.24 + rand() * 0.24})`;
+      hCtx.strokeStyle = 'rgba(248, 248, 248, 0.72)';
+      rCtx.strokeStyle = 'rgba(42, 42, 42, 0.65)';
+    } else if (isDeep) {
+      // Dark venous striation crease
+      aCtx.strokeStyle = `rgba(38, 4, 7, ${0.42 + rand() * 0.25})`;
+      hCtx.strokeStyle = 'rgba(20, 20, 20, 0.85)';
+      rCtx.strokeStyle = 'rgba(135, 135, 135, 0.62)';
+    } else {
+      const warm = rand() > 0.45;
+      aCtx.strokeStyle = warm
+        ? `rgba(${188 + Math.floor(rand() * 44)}, ${46 + Math.floor(rand() * 34)}, ${44 + Math.floor(rand() * 26)}, ${0.24 + rand() * 0.22})`
+        : `rgba(${68 + Math.floor(rand() * 24)}, ${9 + Math.floor(rand() * 10)}, ${13 + Math.floor(rand() * 10)}, ${0.28 + rand() * 0.22})`;
+      hCtx.strokeStyle = warm ? 'rgba(220, 220, 220, 0.52)' : 'rgba(48, 48, 48, 0.52)';
+      rCtx.strokeStyle = warm ? 'rgba(54, 54, 54, 0.48)' : 'rgba(104, 104, 104, 0.48)';
+    }
+    aCtx.lineWidth = lw;
+    hCtx.lineWidth = lw;
+    rCtx.lineWidth = lw;
+    aCtx.stroke();
+    hCtx.stroke();
+    rCtx.stroke();
+  }
+
+  // Fine sarcomere horizontal cross-striations (hyper-detailed close-up realism)
+  for (let y = 0; y < size; y += 3) {
+    const even = ((y / 3) | 0) % 2 === 0;
+    aCtx.fillStyle = even ? 'rgba(255, 220, 210, 0.028)' : 'rgba(24, 0, 2, 0.036)';
+    aCtx.fillRect(0, y, size, 1.2);
+    hCtx.fillStyle = even ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.06)';
+    hCtx.fillRect(0, y, size, 1.2);
+  }
+
+  // Delicate biological marbling / micro-capillary vascular branching
+  for (let v = 0; v < 26; v++) {
+    let vx = rand() * size;
+    let vy = rand() * size;
+    aCtx.beginPath();
+    aCtx.moveTo(vx, vy);
+    const steps = 14 + Math.floor(rand() * 16);
+    for (let s = 0; s < steps; s++) {
+      vx += (rand() - 0.5) * 14;
+      vy += (rand() - 0.2) * 28;
+      aCtx.lineTo(vx, vy);
+    }
+    aCtx.strokeStyle = v % 3 === 0 ? 'rgba(62, 16, 42, 0.26)' : 'rgba(248, 228, 218, 0.14)';
+    aCtx.lineWidth = 0.8 + rand() * 1.1;
+    aCtx.stroke();
+  }
+
+  // Organic serrated aponeurosis / tendon blend at proximal & distal ends
+  for (let x = 0; x < size; x += 2) {
+    const n1 = Math.sin(x * 0.035) * 0.5 + Math.sin(x * 0.11) * 0.3 + (rand() - 0.5) * 0.25;
+    const topLen = 96 + n1 * 48;
+    const botLen = 96 - n1 * 48;
+
+    const tg = aCtx.createLinearGradient(0, 0, 0, topLen);
+    tg.addColorStop(0.0, 'rgba(238, 230, 214, 0.96)');
+    tg.addColorStop(0.38, 'rgba(228, 214, 196, 0.68)');
+    tg.addColorStop(1.0, 'rgba(228, 214, 196, 0.0)');
+    aCtx.fillStyle = tg;
+    aCtx.fillRect(x, 0, 3, topLen);
+
+    const bg = aCtx.createLinearGradient(0, size, 0, size - botLen);
+    bg.addColorStop(0.0, 'rgba(238, 230, 214, 0.96)');
+    bg.addColorStop(0.38, 'rgba(228, 214, 196, 0.68)');
+    bg.addColorStop(1.0, 'rgba(228, 214, 196, 0.0)');
+    aCtx.fillStyle = bg;
+    aCtx.fillRect(x, size - botLen, 3, botLen);
+
+    // Tendon ends are smoother & more pearlescent
+    rCtx.fillStyle = 'rgba(84, 84, 84, 0.72)';
+    rCtx.fillRect(x, 0, 3, topLen * 0.55);
+    rCtx.fillRect(x, size - botLen * 0.55, 3, botLen * 0.55);
+  }
+
+  const map = new THREE.CanvasTexture(albedoC);
+  const normalMap = heightToNormalMap(heightC, 3.4);
+  const roughnessMap = new THREE.CanvasTexture(roughC);
+  const aoMap = new THREE.CanvasTexture(aoC);
+
+  [map, normalMap, roughnessMap, aoMap].forEach((t) => {
+    t.wrapS = THREE.RepeatWrapping;
+    t.wrapT = THREE.RepeatWrapping;
+    t.anisotropy = maxAnisotropy;
+  });
+  map.colorSpace = THREE.SRGBColorSpace;
+  return { map, normalMap, roughnessMap, aoMap };
+}
+
+/**
+ * Cortical bone PBR texture set with ivory periosteum, longitudinal lamellae & micro-porosity.
+ */
+export function createBoneTextures(maxAnisotropy = 8) {
   const size = 512;
+  const rand = seededRandom(9911);
   const albedoC = createCanvas(size, size);
   const heightC = createCanvas(size, size);
   const roughC = createCanvas(size, size);
@@ -68,197 +274,125 @@ export function createMuscleFiberTextures() {
   const hCtx = heightC.getContext('2d');
   const rCtx = roughC.getContext('2d');
 
-  // Rich anatomical crimson base with longitudinal belly shading
-  const baseGrad = aCtx.createLinearGradient(0, 0, size, 0);
-  baseGrad.addColorStop(0.0, '#6c171d');
-  baseGrad.addColorStop(0.22, '#961e27');
-  baseGrad.addColorStop(0.5, '#b62a33');
-  baseGrad.addColorStop(0.78, '#931c25');
-  baseGrad.addColorStop(1.0, '#67141a');
-  aCtx.fillStyle = baseGrad;
+  // Warm natural ivory bone base with slightly darker metaphyseal ends
+  const endGrad = aCtx.createLinearGradient(0, 0, 0, size);
+  endGrad.addColorStop(0.0, '#c8b99c');
+  endGrad.addColorStop(0.18, '#e3dac7');
+  endGrad.addColorStop(0.82, '#e3dac7');
+  endGrad.addColorStop(1.0, '#c2b294');
+  aCtx.fillStyle = endGrad;
   aCtx.fillRect(0, 0, size, size);
 
   hCtx.fillStyle = '#808080';
   hCtx.fillRect(0, 0, size, size);
 
-  rCtx.fillStyle = '#6c6c6c';
+  rCtx.fillStyle = '#787878';
   rCtx.fillRect(0, 0, size, size);
 
-  // Subtle macro fascicle bundles with natural fiber curvature
-  const bundleCount = 240;
-  for (let i = 0; i < bundleCount; i++) {
-    const xBase = (i / bundleCount) * size;
-    const isFascia = i % 16 === 0;
-    const isDeepGroove = i % 16 === 8;
-    const waveFreq = 0.015 + (i % 5) * 0.002;
-    const phase = i * 0.61;
-    const width = isFascia ? 2.1 : 1.0 + (i % 4) * 0.55;
-
-    aCtx.beginPath();
-    hCtx.beginPath();
-    rCtx.beginPath();
-    for (let y = 0; y <= size; y += 16) {
-      const sway = Math.sin(y * waveFreq + phase) * 2.4;
-      const px = xBase + sway;
-      if (y === 0) {
-        aCtx.moveTo(px, y);
-        hCtx.moveTo(px, y);
-        rCtx.moveTo(px, y);
-      } else {
-        aCtx.lineTo(px, y);
-        hCtx.lineTo(px, y);
-        rCtx.lineTo(px, y);
-      }
-    }
-
-    if (isFascia) {
-      aCtx.strokeStyle = 'rgba(244, 210, 202, 0.30)';
-      hCtx.strokeStyle = 'rgba(235, 235, 235, 0.8)';
-      rCtx.strokeStyle = 'rgba(38, 38, 38, 0.65)';
-    } else if (isDeepGroove) {
-      aCtx.strokeStyle = 'rgba(46, 5, 10, 0.34)';
-      hCtx.strokeStyle = 'rgba(28, 28, 28, 0.85)';
-      rCtx.strokeStyle = 'rgba(130, 130, 130, 0.55)';
-    } else {
-      const bright = Math.sin(i * 0.53) > 0;
-      aCtx.strokeStyle = bright ? 'rgba(225, 68, 72, 0.25)' : 'rgba(64, 10, 15, 0.28)';
-      hCtx.strokeStyle = bright ? 'rgba(208, 208, 208, 0.55)' : 'rgba(54, 54, 54, 0.55)';
-      rCtx.strokeStyle = bright ? 'rgba(72, 72, 72, 0.45)' : 'rgba(112, 112, 112, 0.45)';
-    }
-    aCtx.lineWidth = width;
-    hCtx.lineWidth = width;
-    rCtx.lineWidth = width;
-    aCtx.stroke();
-    hCtx.stroke();
-    rCtx.stroke();
+  // Longitudinal Haversian grain
+  for (let i = 0; i < 140; i++) {
+    const x = rand() * size;
+    const bright = i % 2 === 0;
+    aCtx.fillStyle = bright ? 'rgba(250, 246, 236, 0.22)' : 'rgba(176, 162, 138, 0.18)';
+    aCtx.fillRect(x, 0, 1.5 + rand() * 3.5, size);
+    hCtx.fillStyle = bright ? 'rgba(155,155,155,0.22)' : 'rgba(105,105,105,0.22)';
+    hCtx.fillRect(x, 0, 1.5 + rand() * 3, size);
   }
 
-  // Fine sarcomere cross-striations
-  for (let y = 0; y < size; y += 4) {
-    const even = (y / 4) % 2 === 0;
-    aCtx.fillStyle = even ? 'rgba(255, 216, 204, 0.032)' : 'rgba(28, 0, 0, 0.042)';
-    aCtx.fillRect(0, y, size, 1.5);
-    hCtx.fillStyle = even ? 'rgba(255,255,255,0.065)' : 'rgba(0,0,0,0.065)';
-    hCtx.fillRect(0, y, size, 1.5);
-  }
+  // Trabecular micro-pits
+  for (let i = 0; i < 3200; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const r = 0.6 + rand() * 2.1;
+    const dark = rand() > 0.44;
+    aCtx.fillStyle = dark ? 'rgba(148, 134, 110, 0.24)' : 'rgba(252, 248, 240, 0.22)';
+    aCtx.beginPath(); aCtx.arc(x, y, r, 0, Math.PI * 2); aCtx.fill();
 
-  // Organic tendon / aponeurosis collar blend at proximal and distal ends
-  const tendonGrad = aCtx.createLinearGradient(0, 0, 0, size);
-  tendonGrad.addColorStop(0.0, 'rgba(232, 222, 204, 0.85)');
-  tendonGrad.addColorStop(0.07, 'rgba(226, 214, 198, 0.48)');
-  tendonGrad.addColorStop(0.16, 'rgba(226, 214, 198, 0.0)');
-  tendonGrad.addColorStop(0.84, 'rgba(226, 214, 198, 0.0)');
-  tendonGrad.addColorStop(0.93, 'rgba(226, 214, 198, 0.48)');
-  tendonGrad.addColorStop(1.0, 'rgba(232, 222, 204, 0.85)');
-  aCtx.fillStyle = tendonGrad;
-  aCtx.fillRect(0, 0, size, size);
+    hCtx.fillStyle = dark ? 'rgba(64,64,64,0.38)' : 'rgba(192,192,192,0.32)';
+    hCtx.beginPath(); hCtx.arc(x, y, r, 0, Math.PI * 2); hCtx.fill();
+  }
 
   const map = new THREE.CanvasTexture(albedoC);
-  const normalMap = heightToNormalMap(heightC, 2.2);
+  const normalMap = heightToNormalMap(heightC, 1.8);
   const roughnessMap = new THREE.CanvasTexture(roughC);
-  [map, roughnessMap].forEach((t) => {
+  [map, normalMap, roughnessMap].forEach((t) => {
     t.wrapS = THREE.RepeatWrapping;
     t.wrapT = THREE.RepeatWrapping;
+    t.anisotropy = maxAnisotropy;
   });
   map.colorSpace = THREE.SRGBColorSpace;
   return { map, normalMap, roughnessMap };
 }
 
 /**
- * Cortical bone PBR texture set with porous trabecular micro-relief.
+ * Glossy braided fibrous collagen tendon / aponeurosis PBR set.
  */
-export function createBoneTextures() {
-  const size = 256;
+export function createTendonTextures(maxAnisotropy = 8) {
+  const size = 512;
+  const rand = seededRandom(3312);
   const albedoC = createCanvas(size, size);
   const heightC = createCanvas(size, size);
   const aCtx = albedoC.getContext('2d');
   const hCtx = heightC.getContext('2d');
 
-  aCtx.fillStyle = '#ddd3bf';
+  aCtx.fillStyle = '#e7dfd0';
   aCtx.fillRect(0, 0, size, size);
   hCtx.fillStyle = '#808080';
   hCtx.fillRect(0, 0, size, size);
 
-  // Subtle longitudinal lamellae
-  for (let i = 0; i < 60; i++) {
-    const x = Math.random() * size;
-    aCtx.fillStyle = i % 2 === 0 ? 'rgba(190, 178, 155, 0.16)' : 'rgba(248, 244, 234, 0.14)';
-    aCtx.fillRect(x, 0, 2 + Math.random() * 4, size);
-  }
+  for (let i = 0; i < 180; i++) {
+    const x = (i / 180) * size;
+    const bright = i % 2 === 0;
+    aCtx.strokeStyle = bright ? 'rgba(255, 253, 248, 0.55)' : 'rgba(182, 170, 148, 0.40)';
+    hCtx.strokeStyle = bright ? 'rgba(225, 225, 225, 0.65)' : 'rgba(42, 42, 42, 0.65)';
+    aCtx.lineWidth = 1.6 + rand() * 1.4;
+    hCtx.lineWidth = 1.6 + rand() * 1.4;
 
-  // Porosity micro-pits
-  for (let i = 0; i < 1800; i++) {
-    const x = Math.random() * size;
-    const y = Math.random() * size;
-    const r = Math.random() * 2.0;
-    const dark = Math.random() > 0.45;
-    aCtx.fillStyle = dark ? 'rgba(164, 150, 128, 0.25)' : 'rgba(248, 244, 234, 0.24)';
     aCtx.beginPath();
-    aCtx.arc(x, y, r, 0, Math.PI * 2);
-    aCtx.fill();
-
-    hCtx.fillStyle = dark ? 'rgba(72,72,72,0.35)' : 'rgba(182,182,182,0.35)';
     hCtx.beginPath();
-    hCtx.arc(x, y, r, 0, Math.PI * 2);
-    hCtx.fill();
+    for (let y = 0; y <= size; y += 32) {
+      const px = x + Math.sin(y * 0.025 + i * 0.25) * 1.6;
+      if (y === 0) { aCtx.moveTo(px, y); hCtx.moveTo(px, y); }
+      else { aCtx.lineTo(px, y); hCtx.lineTo(px, y); }
+    }
+    aCtx.stroke();
+    hCtx.stroke();
   }
 
   const map = new THREE.CanvasTexture(albedoC);
-  const normalMap = heightToNormalMap(heightC, 1.5);
-  map.wrapS = THREE.RepeatWrapping;
-  map.wrapT = THREE.RepeatWrapping;
+  const normalMap = heightToNormalMap(heightC, 2.2);
+  [map, normalMap].forEach((t) => {
+    t.wrapS = THREE.RepeatWrapping;
+    t.wrapT = THREE.RepeatWrapping;
+    t.anisotropy = maxAnisotropy;
+  });
   map.colorSpace = THREE.SRGBColorSpace;
   return { map, normalMap };
 }
 
 /**
- * Tendon / aponeurosis glossy fibrous collagen texture.
- */
-export function createTendonTextures() {
-  const size = 256;
-  const c = createCanvas(size, size);
-  const ctx = c.getContext('2d');
-  ctx.fillStyle = '#e8dfd0';
-  ctx.fillRect(0, 0, size, size);
-
-  for (let i = 0; i < 96; i++) {
-    const x = (i / 96) * size;
-    ctx.fillStyle = i % 2 === 0 ? 'rgba(255,252,245,0.45)' : 'rgba(195,182,162,0.35)';
-    ctx.fillRect(x, 0, 1.6, size);
-  }
-  const map = new THREE.CanvasTexture(c);
-  map.wrapS = THREE.RepeatWrapping;
-  map.wrapT = THREE.RepeatWrapping;
-  map.colorSpace = THREE.SRGBColorSpace;
-  return { map };
-}
-
-/**
  * Brushed dark clinical motion-capture lab floor texture.
  */
-export function createStudioFloorTexture() {
+export function createStudioFloorTexture(maxAnisotropy = 8) {
   const size = 1024;
   const c = createCanvas(size, size);
   const ctx = c.getContext('2d');
   ctx.fillStyle = '#090f19';
   ctx.fillRect(0, 0, size, size);
 
-  // Subtle radial matte variation
   const rg = ctx.createRadialGradient(size / 2, size / 2, 40, size / 2, size / 2, size * 0.72);
   rg.addColorStop(0, 'rgba(30, 52, 82, 0.16)');
-  rg.addColorStop(1, 'rgba(4, 7, 13, 0.35)');
+  rg.addColorStop(1, 'rgba(4, 7, 13, 0.38)');
   ctx.fillStyle = rg;
   ctx.fillRect(0, 0, size, size);
 
-  // Sub-grid (10 cm precision feel)
-  ctx.strokeStyle = 'rgba(148, 163, 184, 0.06)';
+  ctx.strokeStyle = 'rgba(148, 163, 184, 0.055)';
   ctx.lineWidth = 1;
   for (let i = 0; i <= size; i += 32) {
     ctx.beginPath(); ctx.moveTo(i, 0); ctx.lineTo(i, size); ctx.stroke();
     ctx.beginPath(); ctx.moveTo(0, i); ctx.lineTo(size, i); ctx.stroke();
   }
 
-  // Primary metric grid
   ctx.strokeStyle = 'rgba(56, 189, 248, 0.14)';
   ctx.lineWidth = 2;
   for (let i = 0; i <= size; i += 128) {
@@ -266,8 +400,7 @@ export function createStudioFloorTexture() {
     ctx.beginPath(); ctx.moveTo(0, i); ctx.lineTo(size, i); ctx.stroke();
   }
 
-  // Small crosshair fiducials
-  ctx.strokeStyle = 'rgba(56, 189, 248, 0.35)';
+  ctx.strokeStyle = 'rgba(56, 189, 248, 0.32)';
   ctx.lineWidth = 2;
   for (let x = 0; x <= size; x += 256) {
     for (let y = 0; y <= size; y += 256) {
@@ -282,6 +415,7 @@ export function createStudioFloorTexture() {
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(6, 6);
+  tex.anisotropy = maxAnisotropy;
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
@@ -289,40 +423,32 @@ export function createStudioFloorTexture() {
 /**
  * Circular angular calibration dial decal texture beneath subject.
  */
-export function createProtractorDecalTexture() {
+export function createProtractorDecalTexture(maxAnisotropy = 8) {
   const size = 1024;
   const c = createCanvas(size, size);
   const ctx = c.getContext('2d');
   const cx = size / 2;
   const cy = size / 2;
-
   ctx.clearRect(0, 0, size, size);
 
-  // Outer dashed circle
   ctx.strokeStyle = 'rgba(56, 189, 248, 0.42)';
   ctx.lineWidth = 4;
-  ctx.beginPath();
-  ctx.arc(cx, cy, 440, 0, Math.PI * 2);
-  ctx.stroke();
+  ctx.beginPath(); ctx.arc(cx, cy, 440, 0, Math.PI * 2); ctx.stroke();
 
   ctx.strokeStyle = 'rgba(56, 189, 248, 0.22)';
   ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.arc(cx, cy, 355, 0, Math.PI * 2);
-  ctx.stroke();
+  ctx.beginPath(); ctx.arc(cx, cy, 355, 0, Math.PI * 2); ctx.stroke();
 
-  // Degree ticks
   for (let deg = 0; deg < 360; deg += 5) {
     const rad = (deg * Math.PI) / 180;
     const major = deg % 30 === 0;
     const mid = deg % 15 === 0;
     const r0 = major ? 404 : (mid ? 418 : 428);
-    const r1 = 440;
     ctx.strokeStyle = major ? 'rgba(125, 211, 252, 0.72)' : 'rgba(56, 189, 248, 0.30)';
     ctx.lineWidth = major ? 3 : 1.5;
     ctx.beginPath();
     ctx.moveTo(cx + Math.cos(rad) * r0, cy + Math.sin(rad) * r0);
-    ctx.lineTo(cx + Math.cos(rad) * r1, cy + Math.sin(rad) * r1);
+    ctx.lineTo(cx + Math.cos(rad) * 440, cy + Math.sin(rad) * 440);
     ctx.stroke();
 
     if (major) {
@@ -338,7 +464,6 @@ export function createProtractorDecalTexture() {
     }
   }
 
-  // Axis crosshairs (Anterior / Posterior / Lateral)
   ctx.strokeStyle = 'rgba(249, 115, 22, 0.25)';
   ctx.lineWidth = 2;
   ctx.setLineDash([12, 10]);
@@ -348,6 +473,25 @@ export function createProtractorDecalTexture() {
   ctx.stroke();
   ctx.setLineDash([]);
 
+  const tex = new THREE.CanvasTexture(c);
+  tex.anisotropy = maxAnisotropy;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+/**
+ * Soft radial ambient occlusion contact shadow beneath the subject's feet.
+ */
+export function createContactShadowTexture() {
+  const size = 256;
+  const c = createCanvas(size, size);
+  const ctx = c.getContext('2d');
+  const g = ctx.createRadialGradient(size / 2, size / 2, 10, size / 2, size / 2, size / 2);
+  g.addColorStop(0.0, 'rgba(0, 0, 0, 0.68)');
+  g.addColorStop(0.45, 'rgba(0, 0, 0, 0.34)');
+  g.addColorStop(1.0, 'rgba(0, 0, 0, 0.0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, size, size);
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;

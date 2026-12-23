@@ -171,6 +171,14 @@
 
         <div class="section-card">
           <div class="section-header-inline">
+            <div class="section-title">Spectral EMG (Motor Unit Bands)</div>
+            <span class="source-label" style="font-size:9px;">Recharts PSD</span>
+          </div>
+          <div id="emg-spectrum-root"></div>
+        </div>
+
+        <div class="section-card">
+          <div class="section-header-inline">
             <div class="section-title">Comparison Snapshots</div>
             <div class="inline-actions">
               <button id="btn-snap" class="btn primary sm">Save</button>
@@ -186,7 +194,13 @@
       <!-- Tab 2: Flexodeal FE Workbench -->
       <div id="tab-flexodeal" class="panel-body" style="display:none;">
         <div class="section-card">
-          <div class="section-title">Target Muscle</div>
+          <div class="section-header-inline">
+            <div class="section-title">Target Muscle</div>
+            <div class="seg-group" title="FE Simulation Mode">
+              <button id="mode-healthy" class="seg-btn active" data-femode="healthy">Healthy</button>
+              <button id="mode-pathology" class="seg-btn danger-seg" data-femode="pathology">Pathology</button>
+            </div>
+          </div>
           <select id="flex-muscle-select"></select>
           <div class="kpi-grid cols-3">
             <div class="kpi"><span>Pennation α₀</span><strong id="kpi-alpha">12.0°</strong></div>
@@ -196,7 +210,53 @@
             <div class="kpi"><span>Volume</span><strong id="kpi-vol">0 cm³</strong></div>
             <div class="kpi"><span>Est. Peak</span><strong id="kpi-force">0 N</strong></div>
           </div>
-          <canvas id="voxel-canvas" width="300" height="148"></canvas>
+          <canvas id="voxel-canvas" width="300" height="162" title="Click mesh in Pathology mode to relocate tear epicenter"></canvas>
+        </div>
+
+        <!-- Pathology & Fatigue Micro-Trauma Card -->
+        <div id="pathology-card" class="section-card path-card" style="display:none;">
+          <div class="section-header-inline">
+            <div class="section-title" style="color:#fb7185;">Pathology &amp; Micro-Trauma</div>
+            <span id="path-risk-badge" class="risk-pill low">LOW</span>
+          </div>
+          <select id="path-preset">
+            <option value="grade1">Grade I Strain (Micro-tear)</option>
+            <option value="grade2" selected>Grade II Partial Tear</option>
+            <option value="fatigue">Fatigue Micro-Trauma</option>
+            <option value="mtj">MTJ Avulsion Tear</option>
+            <option value="healthy">Healthy Baseline</option>
+          </select>
+          <p id="path-note" class="muted-text" style="font-size:10.5px;"></p>
+
+          <div class="kpi-grid cols-3">
+            <div class="kpi"><span>Damaged Area</span><strong id="path-dmg" style="color:#fda4af;">0%</strong></div>
+            <div class="kpi"><span>Peak Tear σ</span><strong id="path-stress" style="color:#fde047;">0 kPa</strong></div>
+            <div class="kpi"><span>Force Loss</span><strong id="path-loss" style="color:#fb923c;">-0%</strong></div>
+            <div class="kpi"><span>Crack Kt</span><strong id="path-kt">1.00×</strong></div>
+            <div class="kpi"><span>Grade</span><strong id="path-grade" style="font-size:10px;">Grade 0</strong></div>
+            <div class="kpi"><span>Heal Est.</span><strong id="path-heal">0 wks</strong></div>
+          </div>
+
+          <div class="slider-row">
+            <div class="slider-label"><span>Tear Severity</span><strong id="val-p-sev">62%</strong></div>
+            <input id="sl-p-sev" type="range" min="0" max="1" step="0.02" value="0.62" />
+          </div>
+          <div class="slider-row">
+            <div class="slider-label"><span>Tear Location (Prox → Dist)</span><strong id="val-p-loc">48%</strong></div>
+            <input id="sl-p-loc" type="range" min="0.1" max="0.9" step="0.01" value="0.48" />
+          </div>
+          <div class="slider-row">
+            <div class="slider-label"><span>Fatigue Micro-Trauma</span><strong id="val-p-fat">42%</strong></div>
+            <input id="sl-p-fat" type="range" min="0" max="1" step="0.02" value="0.42" />
+          </div>
+
+          <div class="btn-grid">
+            <button id="btn-acc-reps" class="btn danger sm">+10 Cyclic Reps</button>
+            <button id="btn-reset-dmg" class="btn sm">Reset Damage</button>
+          </div>
+          <div class="muted-text" style="font-size:9.5px;font-family:var(--font-mono);">
+            Accumulated Cycles: <strong id="path-cycles" style="color:#e2e8f0;">0</strong>
+          </div>
         </div>
 
         <div class="section-card">
@@ -268,6 +328,7 @@
           <button id="exp-zip" class="btn primary">Download Full ZIP Bundle</button>
           <div class="btn-grid">
             <button id="exp-prm" class="btn">parameters.prm</button>
+            <button id="exp-dmg" class="btn">damage_field.dat</button>
             <button id="exp-act" class="btn">activation.dat</button>
             <button id="exp-str" class="btn">bdy_strain.dat</button>
             <button id="exp-mrk" class="btn">markers.dat</button>

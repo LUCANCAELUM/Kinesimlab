@@ -12,8 +12,12 @@
     "lint": "node --check server.js && node --check src/app.js && node --check src/scene/MuscleRig.js && node --check src/scene/SceneManager.js && node --check src/scene/pbrTextures.js && node --check src/simulation/flexodeal.js && node --check src/simulation/biomechanics.js && node --check src/data/exercises.js"
   },
   "dependencies": {
+    "@vitejs/plugin-react": "^6.4.0",
     "express": "^5.3.0",
     "jszip": "^3.10.2",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "recharts": "^3.11.3",
     "three": "^0.170.0"
   },
   "devDependencies": {
