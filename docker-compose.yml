@@ -1,0 +1,7 @@
+services:
+  kinesim-lab:
+    build: .
+    container_name: kinesim-lab-v2
+    ports:
+      - "8000:8000"
+    restart: unless-stopped

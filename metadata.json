@@ -1,0 +1,5 @@
+{
+  "name": "KineSim Lab",
+  "description": "Advanced 3D biomechanics studio featuring an articulated multi-head PBR muscle rig, Hill-type muscle physics, live EMG telemetry, MoveKit exercise database, synchronized reference video, and Flexodeal finite-element solver workbench.",
+  "requestFramePermissions": []
+}
