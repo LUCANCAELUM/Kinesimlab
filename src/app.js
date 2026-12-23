@@ -106,7 +106,9 @@ const state = {
     tempoSec: 3.0,
     fatigue: 0,
     passiveStiffness: 18,
-    viscosityCoeff: 4.0
+    viscosityCoeff: 4.0,
+    jointFriction: 0.012,
+    articularDamping: 1.2
   },
   flex: {
     muscleName: 'Biceps Brachii',
@@ -573,6 +575,14 @@ el('sl-viscosity').addEventListener('input', (e) => {
   state.subject.viscosityCoeff = parseFloat(e.target.value);
   el('val-viscosity').textContent = `${state.subject.viscosityCoeff.toFixed(1)} N·m·s/rad`;
 });
+el('sl-friction').addEventListener('input', (e) => {
+  state.subject.jointFriction = parseFloat(e.target.value);
+  el('val-friction').textContent = state.subject.jointFriction.toFixed(3);
+});
+el('sl-art-damp').addEventListener('input', (e) => {
+  state.subject.articularDamping = parseFloat(e.target.value);
+  el('val-art-damp').textContent = `${state.subject.articularDamping.toFixed(1)} N·m·s/rad`;
+});
 
 // Flexodeal Sliders
 el('sl-pennation').addEventListener('input', (e) => { state.flex.pennationDeg = parseFloat(e.target.value); updateFlexodealUI(); });
@@ -1009,9 +1019,12 @@ function buildScenarioSnapshot(label) {
     fatigue: state.subject.fatigue,
     passiveStiffness: state.subject.passiveStiffness,
     viscosityCoeff: state.subject.viscosityCoeff,
+    jointFriction: state.subject.jointFriction,
+    articularDamping: state.subject.articularDamping,
     forceN: Number(bio.muscleForceN.toFixed(1)),
     torqueNm: Number(bio.jointTorqueNm.toFixed(1)),
     viscoelasticTorqueNm: Number((bio.viscoelasticTorqueNm || 0).toFixed(1)),
+    synovialDragTorqueNm: Number((bio.synovialDragTorqueNm || 0).toFixed(1)),
     powerW: Number(bio.powerW.toFixed(1)),
     peakStressKpa: Number(pm.peakTearStressKpa.toFixed(1)),
     kt: Number(pm.stressFactorKt.toFixed(2)),
@@ -1071,6 +1084,7 @@ function renderCompareModal() {
         ${dRow('Muscle Force', a.forceN, b.forceN, 'N')}
         ${dRow('Joint Torque', a.torqueNm, b.torqueNm, 'N·m')}
         ${dRow('Viscoelastic τ', a.viscoelasticTorqueNm ?? 0, b.viscoelasticTorqueNm ?? 0, 'N·m', true)}
+        ${dRow('Synovial Drag τ', a.synovialDragTorqueNm ?? 0, b.synovialDragTorqueNm ?? 0, 'N·m', true)}
         ${dRow('Mechanical Power', a.powerW, b.powerW, 'W')}
         ${dRow('Peak Tear Stress', a.peakStressKpa, b.peakStressKpa, 'kPa', true)}
         ${dRow('Crack-Tip Kt', a.kt, b.kt, '×', true)}
@@ -1150,6 +1164,14 @@ el('json-file-input').addEventListener('change', (e) => {
         if (el('sl-viscosity')) {
           el('sl-viscosity').value = state.subject.viscosityCoeff;
           el('val-viscosity').textContent = `${state.subject.viscosityCoeff.toFixed(1)} N·m·s/rad`;
+        }
+        if (el('sl-friction')) {
+          el('sl-friction').value = state.subject.jointFriction;
+          el('val-friction').textContent = Number(state.subject.jointFriction).toFixed(3);
+        }
+        if (el('sl-art-damp')) {
+          el('sl-art-damp').value = state.subject.articularDamping;
+          el('val-art-damp').textContent = `${Number(state.subject.articularDamping).toFixed(1)} N·m·s/rad`;
         }
       }
       if (data.flex) {
@@ -1444,7 +1466,9 @@ function animate(now) {
     tempoSec: state.subject.tempoSec,
     fatigue: state.subject.fatigue,
     passiveStiffness: state.subject.passiveStiffness,
-    viscosityCoeff: state.subject.viscosityCoeff
+    viscosityCoeff: state.subject.viscosityCoeff,
+    jointFriction: state.subject.jointFriction,
+    articularDamping: state.subject.articularDamping
   });
   // Scale live force capacity by pathology retention when Pathology Sim is active
   if (state.pathology.enabled) {
@@ -1505,6 +1529,14 @@ function animate(now) {
     visEl.textContent = `${bio.viscousRestraintTorqueNm.toFixed(1)} N·m`;
     visEl.parentElement?.classList.toggle('active', bio.viscousRestraintTorqueNm > 0.2);
     el('val-ve-total').textContent = `${bio.viscoelasticTorqueNm.toFixed(1)} N·m`;
+  }
+  const frEl = el('val-fric-nm');
+  if (frEl) {
+    frEl.textContent = `${bio.jointFrictionTorqueNm.toFixed(2)} N·m`;
+    const artEl = el('val-art-nm');
+    artEl.textContent = `${bio.articularDampingTorqueNm.toFixed(2)} N·m`;
+    artEl.parentElement?.classList.toggle('active', bio.articularDampingTorqueNm > 0.35);
+    el('val-syn-total').textContent = `${bio.synovialDragTorqueNm.toFixed(2)} N·m`;
   }
 
   // Update Peak Strain-Rate Tendon Avulsion Alarm inside Flexodeal Pathology card
@@ -1595,7 +1627,9 @@ function animate(now) {
         bodyMassKg: state.subject.bodyMassKg,
         tempoSec: state.subject.tempoSec,
         passiveStiffness: state.subject.passiveStiffness,
-        viscosityCoeff: state.subject.viscosityCoeff
+        viscosityCoeff: state.subject.viscosityCoeff,
+        jointFriction: state.subject.jointFriction,
+        articularDamping: state.subject.articularDamping
       }));
     } else if (state.activeClinicalChart === 'joint') {
       mountJointForcesChart(el('joint-forces-chart-root'), computeJointContactForces({

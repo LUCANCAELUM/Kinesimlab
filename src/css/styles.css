@@ -917,6 +917,20 @@ input[type="range"] { width: 100%; accent-color: var(--accent); cursor: pointer;
 .kpi.visco.active strong {
   color: #d8b4fe;
 }
+.pro-subhead.synov {
+  color: #67e8f9;
+}
+.kpi.synov strong {
+  color: #cbd5e1;
+  transition: color 0.15s ease;
+}
+.kpi.synov.active {
+  border-color: rgba(34, 211, 238, 0.55);
+  background: rgba(8, 51, 68, 0.25);
+}
+.kpi.synov.active strong {
+  color: #67e8f9;
+}
 
 /* Workout Decay Sparkline */
 #wk-decay-canvas {

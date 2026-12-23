@@ -40,7 +40,9 @@ export function evaluateBiomechanics({
   tempoSec = 3.0,
   fatigue = 0,
   passiveStiffness = 18,
-  viscosityCoeff = 4.0
+  viscosityCoeff = 4.0,
+  jointFriction = 0.012,
+  articularDamping = 1.2
 }) {
   // Smooth rep cycle wave: 0 (start) -> 1 (peak contraction) -> 0 (end)
   const s = 0.5 - 0.5 * Math.cos(phase * Math.PI * 2);
@@ -59,6 +61,8 @@ export function evaluateBiomechanics({
 
   const kPassive = Math.max(0, Number.isFinite(passiveStiffness) ? passiveStiffness : 18);
   const cViscous = Math.max(0, Number.isFinite(viscosityCoeff) ? viscosityCoeff : 4.0);
+  const muJoint = Math.max(0, Number.isFinite(jointFriction) ? jointFriction : 0.012);
+  const bArtic = Math.max(0, Number.isFinite(articularDamping) ? articularDamping : 1.2);
   const stiffnessScale = kPassive / 18;
 
   const fl = forceLengthActive(lNorm);
@@ -91,7 +95,6 @@ export function evaluateBiomechanics({
   const passiveElasticTorqueNm = kPassive * stretchAngleRad;
   const viscousRestraintTorqueNm = cViscous * eccAngVelRadS;
   const viscoelasticTorqueNm = passiveElasticTorqueNm + viscousRestraintTorqueNm;
-  const jointTorqueNm = activeJointTorqueNm + viscoelasticTorqueNm;
 
   // Instantaneous Hill-type muscle force (N) including viscoelastic passive contribution
   const activeComponent = baseAct * fl * fv;
@@ -99,10 +102,21 @@ export function evaluateBiomechanics({
   const passiveTensionN = (viscoelasticTorqueNm / Math.max(momentArmM, 0.08)) * 0.18;
   const muscleForceN = Math.max(0, fMax * (activeComponent + fp * 0.35) * Math.cos(dynamicAlphaRad) + passiveTensionN);
 
-  // Instantaneous mechanical power (W) — eccentric viscous restraint increases energy dissipation
+  // Synovial fluid Stribeck friction & squeeze-film articular damping across active ROM
+  const jointRadiusM = exercise?.bodyweightRatio ? 0.032 : 0.022;
+  const jointReactionN = Math.max(120, muscleForceN + effectiveMassKg * g * 0.8);
+  const stribeckFactor = 0.65 + 0.35 * Math.exp(-angularVelRadS / 0.45);
+  const jointFrictionTorqueNm = muJoint * jointReactionN * jointRadiusM * stribeckFactor;
+  const squeezeFilmFactor = 1.0 + 0.25 * (1.0 - Math.sin(Math.min(1, Math.max(0, s)) * Math.PI));
+  const articularDampingTorqueNm = bArtic * angularVelRadS * squeezeFilmFactor;
+  const synovialDragTorqueNm = jointFrictionTorqueNm + articularDampingTorqueNm;
+
+  const jointTorqueNm = activeJointTorqueNm + viscoelasticTorqueNm + synovialDragTorqueNm;
+
+  // Instantaneous mechanical power (W) — eccentric viscous restraint & synovial drag increase dissipation
   const powerW = contractionPhase === 'ECCENTRIC'
-    ? -(activeJointTorqueNm * 0.65 + viscoelasticTorqueNm) * angularVelRadS
-    : activeJointTorqueNm * angularVelRadS + passiveElasticTorqueNm * angularVelRadS * 0.25;
+    ? -(activeJointTorqueNm * 0.65 + viscoelasticTorqueNm + synovialDragTorqueNm) * angularVelRadS
+    : activeJointTorqueNm * angularVelRadS + passiveElasticTorqueNm * angularVelRadS * 0.25 + synovialDragTorqueNm * angularVelRadS;
 
   // Ground reaction force ratio relative to standing body weight
   const grfAccel = -Math.cos(phase * Math.PI * 2) * (exercise?.dynamicGrf || 0.22);
@@ -141,6 +155,11 @@ export function evaluateBiomechanics({
     passiveElasticTorqueNm,
     viscousRestraintTorqueNm,
     viscoelasticTorqueNm,
+    jointFriction: muJoint,
+    articularDamping: bArtic,
+    jointFrictionTorqueNm,
+    articularDampingTorqueNm,
+    synovialDragTorqueNm,
     jointTorqueNm,
     powerW,
     grfRatio,

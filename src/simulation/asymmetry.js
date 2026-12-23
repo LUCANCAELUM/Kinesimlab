@@ -128,13 +128,16 @@ export function computeHysteresisLoop({
   bodyMassKg = 78,
   tempoSec = 3.0,
   passiveStiffness = 18,
-  viscosityCoeff = 4.0
+  viscosityCoeff = 4.0,
+  jointFriction = 0.012,
+  articularDamping = 1.2
 }) {
   const romDeg = Math.round(((exercise?.romRad || 1.85) * 180) / Math.PI);
   const g = 9.81;
   const effMass = exercise?.bodyweightRatio ? bodyMassKg * exercise.bodyweightRatio + loadKg : loadKg + bodyMassKg * 0.06;
   const momentArm = exercise?.momentArmM || 0.24;
   const romRad = exercise?.romRad || 1.85;
+  const jointRadiusM = exercise?.bodyweightRatio ? 0.032 : 0.022;
 
   const points = [];
   let energyJ = 0;
@@ -149,9 +152,11 @@ export function computeHysteresisLoop({
     const elasticNm = passiveStiffness * stretchRad;
     const speedFactor = Math.sin(u * Math.PI) * (Math.PI / Math.max(tempoSec, 0.8)) * romRad;
 
-    // Concentric (loading) vs Eccentric (unloading with viscous ligament restraint)
-    const conTorque = activeNm + elasticNm * 0.85;
-    const eccTorque = activeNm + elasticNm + viscosityCoeff * speedFactor;
+    const synDragNm = jointFriction * (effMass * g * 2.2) * jointRadiusM + articularDamping * speedFactor * 0.8;
+
+    // Concentric (loading) vs Eccentric (unloading with viscous ligament restraint + synovial drag)
+    const conTorque = activeNm + elasticNm * 0.85 + synDragNm * 0.55;
+    const eccTorque = activeNm + elasticNm + viscosityCoeff * speedFactor + synDragNm;
 
     if (i > 0) {
       const dTheta = romRad / steps;
