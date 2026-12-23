@@ -25,6 +25,7 @@ import { mountCompareChart } from './components/CompareChart.jsx';
 import {
   WORKOUT_PRESETS,
   createWorkoutState,
+  createCustomWorkoutState,
   onWorkoutRepCompleted,
   tickWorkoutRest,
   drawForceDecaySparkline
@@ -36,9 +37,29 @@ import {
   buildClinicalReportHtml
 } from './simulation/reportExport.js';
 import { evaluateRomDeficit } from './simulation/romDeficit.js';
+import {
+  evaluateBilateralAsymmetry,
+  computeJointContactForces,
+  computeHysteresisLoop,
+  buildRtsProgression
+} from './simulation/asymmetry.js';
+import {
+  loadPatientStore,
+  savePatientStore,
+  createPatientFolder,
+  getActiveFolder
+} from './simulation/patientStore.js';
+import {
+  mountSymmetryChart,
+  mountHysteresisChart,
+  mountJointForcesChart,
+  mountRtsChart
+} from './components/ClinicalCharts.jsx';
 
 const SNAPSHOT_KEY = 'kinesim_snapshots_v3';
 const COMPARE_KEY = 'kinesim_compare_v4';
+const patientStore = loadPatientStore();
+const activeInitFolder = getActiveFolder(patientStore);
 
 function loadJson(key, fallback) {
   try {
@@ -120,11 +141,15 @@ const state = {
   angleChecks: [],
   romRestriction: 0,
   showRomHalos: true,
+  asymmetry: { active: false, injuredSide: 'L', deficitPct: 0.24 },
+  slice: { axis: 'off', offset: 0.5 },
+  activeClinicalChart: 'hyst',
   lastRom: null,
   lastBio: null,
+  lastAsym: null,
   lastSpectrum: null,
   history: [],
-  snapshots: loadJson(SNAPSHOT_KEY, []),
+  snapshots: activeInitFolder.snapshots?.length ? activeInitFolder.snapshots : loadJson(SNAPSHOT_KEY, []),
   checkpoints: []
 };
 
@@ -769,6 +794,7 @@ el('btn-snap').addEventListener('click', () => {
   });
   state.snapshots = state.snapshots.slice(0, 8);
   saveJson(SNAPSHOT_KEY, state.snapshots);
+  persistActiveFolder();
   renderSnapshots();
 });
 
@@ -817,10 +843,157 @@ el('btn-wk-start').addEventListener('click', () => {
   updateWorkoutUI();
 });
 el('btn-wk-reset').addEventListener('click', () => {
-  loadWorkoutPreset(state.workout.presetId);
+  loadWorkoutPreset(state.workout.presetId === 'custom' ? 'rehab_iso' : state.workout.presetId);
   state.subject.fatigue = 0;
   el('sl-fatigue').value = 0;
   el('val-fatigue').textContent = '0%';
+});
+
+// Custom Workout & Eccentric Protocol Builder
+el('btn-cb-apply').addEventListener('click', () => {
+  const sets = parseInt(el('cb-sets').value, 10) || 3;
+  const reps = parseInt(el('cb-reps').value, 10) || 8;
+  const loadPct = parseInt(el('cb-load').value, 10) || 75;
+  const tempoSec = parseFloat(el('cb-tempo').value) || 4.0;
+  const restSec = parseInt(el('cb-rest').value, 10) || 8;
+  state.workout = createCustomWorkoutState({
+    label: `Custom (${sets}×${reps} @ ${loadPct}%)`,
+    sets,
+    repsPerSet: reps,
+    loadPct,
+    restSec,
+    tempoSec
+  });
+  state.subject.tempoSec = tempoSec;
+  el('sl-tempo').value = tempoSec;
+  el('val-tempo').textContent = `${tempoSec.toFixed(1)} s`;
+  el('wk-note').textContent = `Custom ${sets}×${reps} @ ${loadPct}% (${tempoSec.toFixed(1)}s tempo, ${restSec}s rest).`;
+  updateWorkoutUI();
+  el('btn-cb-apply').textContent = 'Applied ✓';
+  setTimeout(() => { el('btn-cb-apply').textContent = 'Apply'; }, 1000);
+});
+
+// Local-only Patient Cohort Folders
+function syncPatientFolderUI() {
+  const sel = el('patient-select');
+  if (!sel) return;
+  sel.innerHTML = patientStore.folders
+    .map((f) => `<option value="${f.id}" ${f.id === patientStore.activeId ? 'selected' : ''}>${f.name}</option>`)
+    .join('');
+  const af = getActiveFolder(patientStore);
+  el('patient-meta').textContent = `Local folder · ${af.snapshots.length} snap · ${af.diagnosis}`;
+}
+function persistActiveFolder() {
+  const af = getActiveFolder(patientStore);
+  af.snapshots = state.snapshots;
+  af.compare = state.compare;
+  af.angleChecks = state.angleChecks;
+  af.updatedAt = new Date().toISOString();
+  savePatientStore(patientStore);
+  syncPatientFolderUI();
+}
+function switchPatientFolder(id) {
+  persistActiveFolder();
+  patientStore.activeId = id;
+  savePatientStore(patientStore);
+  const af = getActiveFolder(patientStore);
+  state.snapshots = Array.isArray(af.snapshots) ? [...af.snapshots] : [];
+  state.compare = af.compare || { a: null, b: null, notes: '' };
+  state.angleChecks = Array.isArray(af.angleChecks) ? [...af.angleChecks] : [];
+  renderSnapshots();
+  syncPatientFolderUI();
+}
+el('patient-select').addEventListener('change', (e) => switchPatientFolder(e.target.value));
+el('btn-pat-new').addEventListener('click', () => {
+  persistActiveFolder();
+  const n = patientStore.folders.length + 1;
+  const folder = createPatientFolder(
+    `Patient #${n} · ${state.flex.muscleName.split(' ')[0]}`,
+    state.pathology.enabled ? 'Pathology Rehab' : 'Performance Screen'
+  );
+  patientStore.folders.push(folder);
+  patientStore.activeId = folder.id;
+  state.snapshots = [];
+  state.compare = { a: null, b: null, notes: '' };
+  savePatientStore(patientStore);
+  renderSnapshots();
+  syncPatientFolderUI();
+});
+el('btn-pat-del').addEventListener('click', () => {
+  if (patientStore.folders.length <= 1) return;
+  const idx = patientStore.folders.findIndex((f) => f.id === patientStore.activeId);
+  if (idx < 0) return;
+  patientStore.folders.splice(idx, 1);
+  patientStore.activeId = patientStore.folders[Math.max(0, idx - 1)].id;
+  const af = getActiveFolder(patientStore);
+  state.snapshots = Array.isArray(af.snapshots) ? [...af.snapshots] : [];
+  state.compare = af.compare || { a: null, b: null, notes: '' };
+  savePatientStore(patientStore);
+  renderSnapshots();
+  syncPatientFolderUI();
+});
+syncPatientFolderUI();
+
+// Topbar LOA (Line-of-Action) & Cinematic Auto-Tour
+el('btn-loa').addEventListener('click', () => {
+  const active = !el('btn-loa').classList.contains('active');
+  el('btn-loa').classList.toggle('active', active);
+  sceneMgr.rig.setShowLineOfAction(active);
+});
+function stopTour() {
+  el('btn-tour').classList.remove('active');
+  el('tour-banner').style.display = 'none';
+  sceneMgr.setTourMode(false);
+}
+el('btn-tour').addEventListener('click', () => {
+  const active = !el('btn-tour').classList.contains('active');
+  if (!active) { stopTour(); return; }
+  el('btn-tour').classList.add('active');
+  el('tour-banner').style.display = 'flex';
+  sceneMgr.setTourMode(true, (ch) => {
+    el('tour-chapter-label').textContent = ch.label;
+    document.querySelectorAll('[data-stage]').forEach((b) => b.classList.toggle('active', b.dataset.stage === ch.view));
+  });
+});
+el('btn-tour-stop').addEventListener('click', stopTour);
+
+// Interactive 3D Anatomical Clipping Slice Plane
+document.querySelectorAll('[data-slice]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const axis = btn.dataset.slice;
+    state.slice.axis = axis;
+    document.querySelectorAll('[data-slice]').forEach((b) => b.classList.toggle('active', b === btn));
+    el('sl-slice').style.display = axis === 'off' ? 'none' : 'block';
+    sceneMgr.setSlicePlane(axis, state.slice.offset);
+  });
+});
+el('sl-slice').addEventListener('input', (e) => {
+  state.slice.offset = parseFloat(e.target.value);
+  sceneMgr.setSlicePlane(state.slice.axis, state.slice.offset);
+});
+
+// Bilateral Left vs Right Limb Asymmetry Controls
+el('chk-asym').addEventListener('change', (e) => {
+  state.asymmetry.active = e.target.checked;
+});
+el('asym-side').addEventListener('change', (e) => {
+  state.asymmetry.injuredSide = e.target.value;
+});
+el('sl-asym-def').addEventListener('input', (e) => {
+  const pct = parseFloat(e.target.value);
+  state.asymmetry.deficitPct = pct / 100;
+  el('val-asym-def').textContent = `${pct}%`;
+});
+
+// Clinical Rehab Analytics sub-tab switcher
+document.querySelectorAll('[data-cchart]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    state.activeClinicalChart = btn.dataset.cchart;
+    document.querySelectorAll('[data-cchart]').forEach((b) => b.classList.toggle('active', b === btn));
+    el('cchart-hyst').style.display = btn.dataset.cchart === 'hyst' ? 'block' : 'none';
+    el('cchart-joint').style.display = btn.dataset.cchart === 'joint' ? 'block' : 'none';
+    el('cchart-rts').style.display = btn.dataset.cchart === 'rts' ? 'block' : 'none';
+  });
 });
 
 // Clinical Side-by-Side Comparison & Report System
@@ -1279,12 +1452,19 @@ function animate(now) {
   }
   state.lastBio = bio;
 
-  // Compute real-time clinical ROM deficit & impingement zones
+  // Compute real-time clinical ROM deficit & bilateral limb asymmetry
   const rom = evaluateRomDeficit(state.joints, state.romRestriction);
   state.lastRom = rom;
+  const asym = evaluateBilateralAsymmetry({
+    bio,
+    romRestrictionPct: state.romRestriction,
+    asymmetry: state.asymmetry
+  });
+  state.lastAsym = asym;
 
-  // Apply multi-muscle heatmap + 3D pathology trauma alert + ROM impingement halos + joints + GRF vectors
+  // Apply multi-muscle heatmap + asymmetry vectors + 3D pathology trauma alert + ROM impingement halos + joints
   sceneMgr.rig.setDynamicFatigue(state.subject.fatigue, state.elapsedS);
+  sceneMgr.rig.setAsymmetry(asym);
   sceneMgr.rig.setRomOverlay(rom, state.showRomHalos);
   sceneMgr.rig.setPathologyOverlay(
     state.pathology.enabled && state.pathology.type !== 'none',
@@ -1397,6 +1577,39 @@ function animate(now) {
     });
     state.lastSpectrum = spectrum;
     mountEmgSpectrum(el('emg-spectrum-root'), spectrum);
+
+    // Update Bilateral Symmetry badge & 4 Recharts Clinical Rehab Analytics charts
+    const lsiBadge = el('asym-lsi-badge');
+    if (lsiBadge) {
+      lsiBadge.textContent = `${asym.lsiPct}% LSI`;
+      lsiBadge.className = `risk-pill ${asym.statusClass}`;
+      el('asym-note').textContent = asym.note;
+    }
+    mountSymmetryChart(el('symmetry-chart-root'), asym);
+    if (state.activeClinicalChart === 'hyst') {
+      mountHysteresisChart(el('hysteresis-chart-root'), computeHysteresisLoop({
+        exercise: state.activeExercise,
+        flex: state.flex,
+        loadKg: state.subject.loadKg,
+        bodyMassKg: state.subject.bodyMassKg,
+        tempoSec: state.subject.tempoSec,
+        passiveStiffness: state.subject.passiveStiffness,
+        viscosityCoeff: state.subject.viscosityCoeff
+      }));
+    } else if (state.activeClinicalChart === 'joint') {
+      mountJointForcesChart(el('joint-forces-chart-root'), computeJointContactForces({
+        bio,
+        flex: state.flex,
+        exercise: state.activeExercise,
+        bodyMassKg: state.subject.bodyMassKg
+      }));
+    } else if (state.activeClinicalChart === 'rts') {
+      mountRtsChart(el('rts-chart-root'), buildRtsProgression({
+        pathMetrics,
+        asymmetry: asym,
+        passiveStiffness: state.subject.passiveStiffness
+      }));
+    }
   }
 }
 requestAnimationFrame(animate);

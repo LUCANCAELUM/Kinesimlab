@@ -1188,3 +1188,168 @@ input[type="range"] { width: 100%; accent-color: var(--accent); cursor: pointer;
   color: #cbd5e1;
   line-height: 1.35;
 }
+
+/* v5 Clinical Rehab Suite: Patient Folders, Slice Plane, Tour, Asymmetry & Custom Builder */
+.patient-card select {
+  width: 100%;
+  margin: 2px 0 4px;
+}
+
+.slice-bar {
+  position: absolute;
+  top: 42px;
+  right: 12px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 7px;
+  border-radius: 7px;
+  background: rgba(6, 11, 20, 0.84);
+  border: 1px solid rgba(56, 189, 248, 0.3);
+  backdrop-filter: blur(8px);
+  z-index: 6;
+}
+.slice-label {
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  font-weight: 700;
+  color: #7dd3fc;
+  letter-spacing: 0.5px;
+}
+.slice-btns {
+  display: flex;
+  gap: 3px;
+}
+#sl-slice {
+  width: 68px;
+}
+
+.tour-banner {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 12px;
+  border-radius: 8px;
+  background: rgba(8, 16, 30, 0.9);
+  border: 1px solid rgba(56, 189, 248, 0.55);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  color: #bae6fd;
+  z-index: 9;
+}
+
+.asym-controls-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.mini-details {
+  margin-top: 4px;
+  border-top: 1px dashed rgba(94, 148, 224, 0.22);
+  padding-top: 5px;
+}
+.mini-details summary {
+  cursor: pointer;
+  font-size: 10px;
+  font-weight: 700;
+  color: #93c5fd;
+  list-style: none;
+}
+.mini-details summary::before {
+  content: '▸ ';
+}
+.mini-details[open] summary::before {
+  content: '▾ ';
+}
+.builder-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 5px;
+  margin-top: 6px;
+  align-items: end;
+}
+.builder-grid label {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 9px;
+  color: var(--text-muted);
+}
+.builder-grid input {
+  width: 100%;
+  padding: 3px 5px;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  background: #060b14;
+  color: #f1f5f9;
+  font-family: var(--font-mono);
+  font-size: 10px;
+}
+
+.mini-seg .seg-btn {
+  padding: 2px 6px;
+  font-size: 9.5px;
+}
+
+/* Tablet & Narrow Viewport Responsive Layout */
+@media (max-width: 1180px) {
+  .workspace {
+    grid-template-columns: 248px minmax(0, 1fr) 292px;
+  }
+  .topbar-controls {
+    gap: 4px;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+  .btn, .seg-btn {
+    padding: 4px 7px;
+    font-size: 10.5px;
+  }
+}
+
+@media (max-width: 960px) {
+  .topbar {
+    height: auto;
+    min-height: 46px;
+    padding: 6px 10px;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .workspace {
+    display: flex;
+    flex-direction: column;
+    height: auto;
+    min-height: calc(100vh - 54px);
+    overflow-y: auto;
+  }
+  .viewport-container {
+    order: -1;
+    min-height: 440px;
+    height: 58vh;
+  }
+  #panel-left, #panel-right {
+    width: 100%;
+    max-width: none;
+    max-height: 420px;
+    border: none;
+    border-top: 1px solid var(--border);
+  }
+  .slice-bar {
+    top: 44px;
+    right: 8px;
+  }
+  .dissect-bar {
+    width: 196px;
+    right: 8px;
+    bottom: 8px;
+  }
+}
+

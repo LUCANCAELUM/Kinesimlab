@@ -14,7 +14,7 @@
     <div class="brand">
       <div class="brand-dot"></div>
       <h1>KineSim Lab</h1>
-      <span class="ver-badge">v4 Clinical</span>
+      <span class="ver-badge">v5 Clinical</span>
     </div>
     <div class="topbar-controls">
       <button id="btn-toggle-left" class="btn">« Exercises</button>
@@ -30,7 +30,9 @@
       </div>
       <button id="btn-xray" class="btn">X-Ray</button>
       <button id="btn-vectors" class="btn active">Vectors</button>
+      <button id="btn-loa" class="btn" title="3D Muscle Line-of-Action &amp; Moment-Arm Arc">LOA</button>
       <button id="btn-props" class="btn active">Props</button>
+      <button id="btn-tour" class="btn" title="Cinematic Auto-Tour Presentation Mode">Tour</button>
       <button id="btn-open-compare" class="btn compare-btn" title="Side-by-Side Clinical Scenario Comparison">Compare A/B</button>
       <button id="btn-toggle-right" class="btn">Lab Panel »</button>
     </div>
@@ -44,6 +46,18 @@
         <span id="db-source" class="source-label">Loading…</span>
       </div>
       <div class="panel-body">
+        <div class="section-card patient-card">
+          <div class="section-header-inline">
+            <div class="section-title">Patient Cohort Folder</div>
+            <div class="inline-actions">
+              <button id="btn-pat-new" class="btn sm primary" title="Create new local patient folder">+ New</button>
+              <button id="btn-pat-del" class="btn sm" title="Delete active folder">×</button>
+            </div>
+          </div>
+          <select id="patient-select"></select>
+          <div id="patient-meta" class="muted-text" style="font-size:9.5px;">Local-only folder · 0 saved snapshots</div>
+        </div>
+
         <div class="section-card guided-card">
           <div class="section-title">Guided Clinical Presets</div>
           <div class="preset-grid">
@@ -90,6 +104,24 @@
         <div class="hud-top-right">
           <span id="hud-torque" class="hud-mini">0.0 N·m</span>
           <span id="fps-counter" class="fps-pill">60 FPS</span>
+        </div>
+
+        <!-- Interactive 3D Anatomical Clipping Slice Plane -->
+        <div id="slice-bar" class="slice-bar">
+          <span class="slice-label">SLICE</span>
+          <div class="slice-btns">
+            <button class="tick-btn active" data-slice="off">Off</button>
+            <button class="tick-btn" data-slice="y">Y</button>
+            <button class="tick-btn" data-slice="x">X</button>
+            <button class="tick-btn" data-slice="z">Z</button>
+          </div>
+          <input id="sl-slice" type="range" min="0" max="1" step="0.01" value="0.5" style="display:none;" />
+        </div>
+
+        <!-- Cinematic Auto-Tour Chapter Banner -->
+        <div id="tour-banner" class="tour-banner" style="display:none;">
+          <span id="tour-chapter-label">1/6 · 3/4 Hero Écorché Rig</span>
+          <button id="btn-tour-stop" class="btn sm primary">Exit Tour</button>
         </div>
 
         <!-- Floating Anatomical Layer Dissection Slider -->
@@ -192,6 +224,27 @@
           <div id="rom-bars" class="rom-bars"></div>
         </div>
 
+        <!-- Bilateral Left vs Right Limb Asymmetry Card -->
+        <div id="asym-card" class="section-card">
+          <div class="section-header-inline">
+            <div class="section-title">Bilateral Limb Asymmetry</div>
+            <span id="asym-lsi-badge" class="risk-pill low">100% LSI</span>
+          </div>
+          <div class="asym-controls-row">
+            <label class="check-pill" style="font-size:10px;"><input id="chk-asym" type="checkbox" /> Enable L/R Asym</label>
+            <select id="asym-side" style="width:94px;">
+              <option value="L" selected>Injured: Left</option>
+              <option value="R">Injured: Right</option>
+            </select>
+          </div>
+          <div class="slider-row">
+            <div class="slider-label"><span>Force Deficit</span><strong id="val-asym-def">24%</strong></div>
+            <input id="sl-asym-def" type="range" min="0" max="60" step="2" value="24" />
+          </div>
+          <div id="asym-note" class="muted-text" style="font-size:10px;">Bilateral loading within healthy symmetry (LSI ≥ 90%).</div>
+          <div id="symmetry-chart-root"></div>
+        </div>
+
         <!-- Multi-Rep Workout & Progressive Fatigue Simulator -->
         <div class="section-card">
           <div class="section-header-inline">
@@ -216,6 +269,17 @@
             <button id="btn-wk-start" class="btn primary sm">Start Protocol</button>
             <button id="btn-wk-reset" class="btn sm">Reset Protocol</button>
           </div>
+          <details class="mini-details">
+            <summary>Custom Protocol Builder</summary>
+            <div class="builder-grid">
+              <label>Sets <input id="cb-sets" type="number" min="1" max="10" value="3" /></label>
+              <label>Reps <input id="cb-reps" type="number" min="1" max="30" value="8" /></label>
+              <label>Load % <input id="cb-load" type="number" min="10" max="100" value="75" /></label>
+              <label>Tempo s <input id="cb-tempo" type="number" min="1.2" max="6" step="0.2" value="4.0" /></label>
+              <label>Rest s <input id="cb-rest" type="number" min="2" max="30" value="8" /></label>
+              <button id="btn-cb-apply" class="btn sm primary">Apply</button>
+            </div>
+          </details>
         </div>
 
         <details class="section-card pro-details">
@@ -273,6 +337,20 @@
             <canvas id="hill-canvas" width="300" height="114"></canvas>
           </div>
         </details>
+
+        <div class="section-card">
+          <div class="section-header-inline">
+            <div class="section-title">Clinical Rehab Analytics</div>
+            <div class="seg-group mini-seg">
+              <button class="seg-btn active" data-cchart="hyst">Loop</button>
+              <button class="seg-btn" data-cchart="joint">Loads</button>
+              <button class="seg-btn" data-cchart="rts">RTS</button>
+            </div>
+          </div>
+          <div id="cchart-hyst"><div id="hysteresis-chart-root"></div></div>
+          <div id="cchart-joint" style="display:none;"><div id="joint-forces-chart-root"></div></div>
+          <div id="cchart-rts" style="display:none;"><div id="rts-chart-root"></div></div>
+        </div>
 
         <div class="section-card">
           <div class="section-header-inline">

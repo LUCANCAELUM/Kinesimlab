@@ -281,6 +281,9 @@ export class VolumetricFeMesh {
         }
       }
     }
+    if (this.clipPlane) {
+      this.setClippingPlane(this.clipPlane);
+    }
   }
 
   updateAnimation(phase = 0, activation = 0.5, elapsedS = 0, forceRatio = 1.0) {
@@ -336,6 +339,22 @@ export class VolumetricFeMesh {
     // Subtle tension tint on aponeurosis end-plates
     const t = Math.min(1, Math.max(0, (forceRatio - 0.8) * 0.8 + activation * 0.35));
     this.tendonPlateMat.color.setRGB(0.92 + t * 0.06, 0.88 - t * 0.12, 0.81 - t * 0.26);
+  }
+
+  setClippingPlane(plane = null) {
+    this.clipPlane = plane;
+    const planes = plane ? [plane] : [];
+    const side = plane ? THREE.DoubleSide : THREE.FrontSide;
+    const apply = (mat) => {
+      if (!mat) return;
+      mat.clippingPlanes = planes;
+      mat.side = side;
+      mat.needsUpdate = true;
+    };
+    this.voxels.forEach((m) => apply(m.material));
+    this.stubs.forEach((m) => apply(m.material));
+    apply(this.tendonPlateMat);
+    apply(this.gripMat);
   }
 
   setVisible(visible) {

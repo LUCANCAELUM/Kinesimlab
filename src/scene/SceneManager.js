@@ -56,6 +56,7 @@ export class SceneManager {
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.32;
+    this.renderer.localClippingEnabled = true;
     container.appendChild(this.renderer.domElement);
 
     this.maxAnisotropy = Math.min(16, this.renderer.capabilities.getMaxAnisotropy() || 4);
@@ -100,9 +101,27 @@ export class SceneManager {
     this.stageAnimRefs = { rings: [], waveRing: null };
     this._arcPos = new THREE.Vector3();
     this._arcTgt = new THREE.Vector3();
+    this.clipPlane = new THREE.Plane(new THREE.Vector3(0, -1, 0), 1.0);
+    this.sliceConfig = { axis: 'off', offset: 0.5 };
+    this.tour = { active: false, idx: 0, timer: 0, onChapter: null };
 
     this._setupLighting();
     this._setupStudioStage();
+
+    // Translucent cyan anatomical clipping slice guide frame
+    const sliceGeo = new THREE.PlaneGeometry(1.75, 1.75);
+    const sliceEdge = new THREE.LineSegments(
+      new THREE.EdgesGeometry(sliceGeo),
+      new THREE.LineBasicMaterial({ color: 0x22d3ee, transparent: true, opacity: 0.85 })
+    );
+    const sliceFill = new THREE.Mesh(
+      sliceGeo,
+      new THREE.MeshBasicMaterial({ color: 0x06b6d4, transparent: true, opacity: 0.08, side: THREE.DoubleSide, depthWrite: false })
+    );
+    this.sliceHelper = new THREE.Group();
+    this.sliceHelper.add(sliceFill, sliceEdge);
+    this.sliceHelper.visible = false;
+    this.scene.add(this.sliceHelper);
 
     // Articulated Hyper-3D Écorché Human Muscle Rig + Interactive 3D Volumetric FE Specimen
     this.rig = new HumanMuscleRig(this.maxAnisotropy);
@@ -434,6 +453,68 @@ export class SceneManager {
     }
   }
 
+  setSlicePlane(axis = 'off', offset = 0.5) {
+    this.sliceConfig = { axis, offset };
+    if (axis === 'off') {
+      this.sliceHelper.visible = false;
+      this.rig.setClippingPlane(null);
+      this.feMesh.setClippingPlane(null);
+      return;
+    }
+
+    const t = Math.max(0, Math.min(1, Number(offset)));
+    this.sliceHelper.visible = true;
+    this.sliceHelper.rotation.set(0, 0, 0);
+    this.sliceHelper.position.set(0, 1.0, 0);
+
+    if (axis === 'y') {
+      const y = THREE.MathUtils.lerp(0.18, 1.88, t);
+      this.clipPlane.set(new THREE.Vector3(0, -1, 0), y);
+      this.sliceHelper.rotation.x = Math.PI / 2;
+      this.sliceHelper.position.set(0, y, 0);
+    } else if (axis === 'x') {
+      const x = THREE.MathUtils.lerp(-0.55, 0.55, t);
+      this.clipPlane.set(new THREE.Vector3(-1, 0, 0), x);
+      this.sliceHelper.rotation.y = Math.PI / 2;
+      this.sliceHelper.position.set(x, 1.02, 0);
+    } else {
+      const z = THREE.MathUtils.lerp(-0.35, 0.35, t);
+      this.clipPlane.set(new THREE.Vector3(0, 0, -1), z);
+      this.sliceHelper.position.set(0, 1.02, z);
+    }
+
+    this.rig.setClippingPlane(this.clipPlane);
+    this.feMesh.setClippingPlane(this.clipPlane);
+  }
+
+  setTourMode(active, onChapter = null) {
+    this.tour.active = Boolean(active);
+    this.tour.onChapter = onChapter;
+    this.tour.idx = 0;
+    this.tour.timer = 0;
+    if (this.tour.active) {
+      this._triggerTourChapter(0);
+    }
+  }
+
+  _triggerTourChapter(idx) {
+    const chapters = [
+      { view: 'rig', cam: 'iso', label: '1/6 · 3/4 Hero Écorché Rig' },
+      { view: 'rig', cam: 'upper', label: '2/6 · Upper Limb & Fascicle Detail' },
+      { view: 'rig', cam: 'side', label: '3/6 · Sagittal Kinetic Chain' },
+      { view: 'rig', cam: 'back', label: '4/6 · Posterior Thoracolumbar & Calves' },
+      { view: 'rig', cam: 'lower', label: '5/6 · Lower Limb & Patellar Tracking' },
+      { view: 'fe3d', cam: 'fe3d', label: '6/6 · Volumetric 3D FE Tear Specimen' }
+    ];
+    const ch = chapters[idx % chapters.length];
+    if (ch.view !== this.sceneView) {
+      this.setSceneView(ch.view);
+    } else {
+      this.setCameraPreset(ch.cam);
+    }
+    if (this.tour.onChapter) this.tour.onChapter(ch);
+  }
+
   setCameraPreset(preset) {
     const p = CAMERA_PRESETS[preset] || CAMERA_PRESETS.iso;
     const endPos = new THREE.Vector3(...p.pos);
@@ -542,6 +623,16 @@ export class SceneManager {
       this.stageAnimRefs.waveRing.scale.set(wScale, wScale, 1);
       this.stageAnimRefs.waveRing.material.opacity = (1 - cycle) * (0.14 + Math.min(0.26, activation * 0.24));
       this.stageAnimRefs.waveRing.material.color.setHex(forceRatio > 1.32 ? 0xfb7185 : (forceRatio > 1.12 ? 0xf59e0b : 0x38bdf8));
+    }
+
+    // 4. Cinematic auto-tour presentation stepper
+    if (this.tour.active) {
+      this.tour.timer += safeDt;
+      if (this.tour.timer >= 5.2) {
+        this.tour.timer = 0;
+        this.tour.idx = (this.tour.idx + 1) % 6;
+        this._triggerTourChapter(this.tour.idx);
+      }
     }
 
     this.controls.update();

@@ -71,6 +71,44 @@ export function createWorkoutState(presetId = 'rehab_iso') {
 }
 
 /**
+ * Builds a custom multi-rep / eccentric overload workout protocol state.
+ */
+export function createCustomWorkoutState({
+  label = 'Custom Protocol',
+  sets = 3,
+  repsPerSet = 8,
+  loadPct = 70,
+  restSec = 6,
+  tempoSec = 4.0
+} = {}) {
+  const s = Math.max(1, Math.min(10, Math.round(Number(sets) || 3)));
+  const r = Math.max(1, Math.min(30, Math.round(Number(repsPerSet) || 8)));
+  const lp = Math.max(10, Math.min(100, Math.round(Number(loadPct) || 70)));
+  const rest = Math.max(2, Math.min(30, Math.round(Number(restSec) || 6)));
+  const tempo = Math.max(1.2, Math.min(6.0, Number(tempoSec) || 4.0));
+  return {
+    active: false,
+    resting: false,
+    presetId: 'custom',
+    label,
+    sets: s,
+    repsPerSet: r,
+    restSec: rest,
+    loadPct: lp,
+    tempoSec: tempo,
+    fatigueRate: 0.02 + (lp / 100) * 0.042 + (tempo >= 4.0 ? 0.01 : 0),
+    recoveryRate: 0.052 - (lp / 100) * 0.018,
+    currentSet: 1,
+    currentRep: 0,
+    restRemaining: 0,
+    cumulativeFatigue: 0,
+    tendonStrainIndex: 0,
+    peakForceDecay: [],
+    completed: false
+  };
+}
+
+/**
  * Advances progressive fatigue on each completed repetition.
  */
 export function onWorkoutRepCompleted(ws, peakForceN, maxStrain = 0.2) {

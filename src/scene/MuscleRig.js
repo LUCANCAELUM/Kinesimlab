@@ -190,6 +190,12 @@ export class HumanMuscleRig {
     this.dynamicFatigue = 0;
     this.elapsedS = 0;
     this.lastForceRatio = 1.0;
+    this.showLineOfAction = false;
+    this.asymmetry = { active: false, injuredSide: 'L', deficitPct: 0, leftGrfRatio: 1.0, rightGrfRatio: 1.0 };
+    this._loaTmpA = new THREE.Vector3();
+    this._loaTmpB = new THREE.Vector3();
+    this._loaTmpJ = new THREE.Vector3();
+    this._loaDir = new THREE.Vector3();
 
     const muscleTex = createMuscleFiberTextures(maxAnisotropy);
     const boneTex = createBoneTextures(maxAnisotropy);
@@ -313,6 +319,7 @@ export class HumanMuscleRig {
     this._buildRomHalos();
     this._buildProps();
     this._buildForceVectors();
+    this._buildLineOfAction();
     this.setDissectionLevel(3.0);
   }
 
@@ -959,6 +966,89 @@ export class HumanMuscleRig {
     this.vectorGroup.add(this.grfArrowR, this.grfArrowL, this.grfPulseR, this.grfPulseL, this.comMarker, this.comPlumb, this.comDot);
   }
 
+  _buildLineOfAction() {
+    this.loaGroup = new THREE.Group();
+    this.loaGroup.visible = false;
+
+    const lineGeo = new THREE.BufferGeometry().setFromPoints([
+      new THREE.Vector3(0, 1, 0),
+      new THREE.Vector3(0, 1.2, 0)
+    ]);
+    this.loaLine = new THREE.Line(
+      lineGeo,
+      new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.95, depthTest: false })
+    );
+    this.loaLine.renderOrder = 20;
+
+    // Origin (amber) & Insertion (cyan) anatomical anchor dots
+    const dotGeo = new THREE.SphereGeometry(0.015, 14, 12);
+    this.loaOrigin = new THREE.Mesh(dotGeo, new THREE.MeshBasicMaterial({ color: 0xfbbf24, depthTest: false, transparent: true, opacity: 0.95 }));
+    this.loaInsertion = new THREE.Mesh(dotGeo, new THREE.MeshBasicMaterial({ color: 0x22d3ee, depthTest: false, transparent: true, opacity: 0.95 }));
+    this.loaOrigin.renderOrder = 21;
+    this.loaInsertion.renderOrder = 21;
+
+    // Moment-arm perpendicular lever line from joint pivot to line-of-action
+    const maGeo = new THREE.BufferGeometry().setFromPoints([
+      new THREE.Vector3(),
+      new THREE.Vector3()
+    ]);
+    this.maLine = new THREE.Line(
+      maGeo,
+      new THREE.LineBasicMaterial({ color: 0xf43f5e, transparent: true, opacity: 0.92, depthTest: false })
+    );
+    this.maLine.renderOrder = 20;
+
+    // Moment-arm sweep arc around primary joint pivot
+    this.maArc = new THREE.Mesh(
+      new THREE.TorusGeometry(0.088, 0.0042, 8, 28, Math.PI * 0.6),
+      new THREE.MeshBasicMaterial({ color: 0xfb7185, transparent: true, opacity: 0.72, depthTest: false })
+    );
+    this.maArc.rotation.y = Math.PI / 2;
+    this.maArc.renderOrder = 19;
+
+    this.loaGroup.add(this.loaLine, this.loaOrigin, this.loaInsertion, this.maLine, this.maArc);
+    this.root.add(this.loaGroup);
+  }
+
+  setShowLineOfAction(enabled) {
+    this.showLineOfAction = Boolean(enabled);
+    if (this.loaGroup) this.loaGroup.visible = this.showLineOfAction;
+  }
+
+  setAsymmetry(asym = null) {
+    if (!asym) {
+      this.asymmetry = { active: false, injuredSide: 'L', deficitPct: 0, leftGrfRatio: this.lastForceRatio, rightGrfRatio: this.lastForceRatio };
+      return;
+    }
+    this.asymmetry = {
+      active: Boolean(asym.active),
+      injuredSide: asym.injuredSide === 'R' ? 'R' : 'L',
+      deficitPct: Number(asym.deficitPct || 0),
+      leftGrfRatio: Number(asym.leftGrfRatio ?? this.lastForceRatio),
+      rightGrfRatio: Number(asym.rightGrfRatio ?? this.lastForceRatio)
+    };
+  }
+
+  setClippingPlane(plane = null) {
+    const planes = plane ? [plane] : [];
+    const side = plane ? THREE.DoubleSide : THREE.FrontSide;
+    const applyMat = (mat) => {
+      if (!mat) return;
+      mat.clippingPlanes = planes;
+      mat.clipShadows = Boolean(plane);
+      if (mat !== this.skinMat) mat.side = side;
+      mat.needsUpdate = true;
+    };
+    this.muscles.forEach((meshes) => meshes.forEach((m) => applyMat(m.material)));
+    this.tendons.forEach((t) => applyMat(t.material));
+    applyMat(this.boneMat);
+    applyMat(this.jointMat);
+    applyMat(this.skinMat);
+    applyMat(this.tendonMat);
+    applyMat(this.fasciaMat);
+    applyMat(this.veinMat);
+  }
+
   setEquipmentMode(mode = 'none') {
     this.equipmentMode = mode;
     this._refreshEquipmentVisibility();
@@ -1236,25 +1326,75 @@ export class HumanMuscleRig {
       posAttr.setXYZ(1, 0, 0.005, comZ);
       posAttr.needsUpdate = true;
 
-      const clampedLen = Math.max(0.22, Math.min(1.05, 0.36 * forceRatio));
-      this.grfArrowR.setLength(clampedLen, 0.08, 0.042);
-      this.grfArrowL.setLength(clampedLen, 0.08, 0.042);
-      const grfColor = forceRatio > 1.35 ? 0xef4444 : (forceRatio > 1.1 ? 0xf59e0b : 0x38bdf8);
-      this.grfArrowR.setColor(grfColor);
-      this.grfArrowL.setColor(grfColor);
+      const leftRatio = this.asymmetry.active ? this.asymmetry.leftGrfRatio : forceRatio;
+      const rightRatio = this.asymmetry.active ? this.asymmetry.rightGrfRatio : forceRatio;
+      const lenR = Math.max(0.18, Math.min(1.12, 0.36 * rightRatio));
+      const lenL = Math.max(0.18, Math.min(1.12, 0.36 * leftRatio));
+      this.grfArrowR.setLength(lenR, 0.08, 0.042);
+      this.grfArrowL.setLength(lenL, 0.08, 0.042);
+      const colFor = (r, isInj) => (isInj ? 0xf43f5e : (r > 1.35 ? 0xef4444 : (r > 1.1 ? 0xf59e0b : 0x38bdf8)));
+      const grfColorR = colFor(rightRatio, this.asymmetry.active && this.asymmetry.injuredSide === 'R');
+      const grfColorL = colFor(leftRatio, this.asymmetry.active && this.asymmetry.injuredSide === 'L');
+      this.grfArrowR.setColor(grfColorR);
+      this.grfArrowL.setColor(grfColorL);
 
       if (this.grfPulseR && this.grfPulseL) {
         const pCycle = (t * (0.9 + Math.max(0, forceRatio - 1) * 0.9)) % 1;
-        const pScale = 0.8 + pCycle * (1.2 + Math.min(0.9, forceRatio * 0.55));
-        const pOp = (1 - pCycle) * Math.min(0.65, 0.25 + forceRatio * 0.2);
+        const pScale = 0.8 + pCycle * (1.2 + Math.min(0.9, rightRatio * 0.55));
+        const pOp = (1 - pCycle) * Math.min(0.65, 0.25 + rightRatio * 0.2);
         this.grfPulseR.scale.set(pScale, pScale, 1);
-        this.grfPulseR.material.color.setHex(grfColor);
+        this.grfPulseR.material.color.setHex(grfColorR);
         this.grfPulseR.material.opacity = pOp;
         const pCycleL = (pCycle + 0.5) % 1;
-        const pScaleL = 0.8 + pCycleL * (1.2 + Math.min(0.9, forceRatio * 0.55));
+        const pScaleL = 0.8 + pCycleL * (1.2 + Math.min(0.9, leftRatio * 0.55));
         this.grfPulseL.scale.set(pScaleL, pScaleL, 1);
-        this.grfPulseL.material.color.setHex(grfColor);
-        this.grfPulseL.material.opacity = (1 - pCycleL) * Math.min(0.65, 0.25 + forceRatio * 0.2);
+        this.grfPulseL.material.color.setHex(grfColorL);
+        this.grfPulseL.material.opacity = (1 - pCycleL) * Math.min(0.65, 0.25 + leftRatio * 0.2);
+      }
+    }
+
+    // Update 3D muscle origin-to-insertion Line-of-Action & Moment-Arm lever arc
+    if (this.showLineOfAction && this.loaGroup) {
+      const selMeshes = this.muscles.get(this.selectedMuscleName);
+      if (selMeshes && selMeshes.length > 0) {
+        this.loaGroup.visible = true;
+        const m = selMeshes[0];
+        const mName = (this.selectedMuscleName || '').toLowerCase();
+        const halfLen = 0.14;
+        this._loaTmpA.set(0, halfLen, 0).applyMatrix4(m.matrixWorld);
+        this._loaTmpB.set(0, -halfLen, 0).applyMatrix4(m.matrixWorld);
+        this.root.worldToLocal(this._loaTmpA);
+        this.root.worldToLocal(this._loaTmpB);
+
+        const jointKey = mName.includes('bicep') || mName.includes('tricep') || mName.includes('forearm')
+          ? 'elbowR'
+          : (mName.includes('quad') || mName.includes('ham') || mName.includes('gastro') || mName.includes('tib')
+            ? 'kneeR'
+            : (mName.includes('glut') ? 'hipR' : (mName.includes('delt') || mName.includes('pec') || mName.includes('lat') ? 'shoulderR' : 'spine')));
+        const pivot = this.joints[jointKey] || this.joints.spine;
+        pivot.getWorldPosition(this._loaTmpJ);
+        this.root.worldToLocal(this._loaTmpJ);
+
+        this.loaOrigin.position.copy(this._loaTmpA);
+        this.loaInsertion.position.copy(this._loaTmpB);
+        const lp = this.loaLine.geometry.attributes.position;
+        lp.setXYZ(0, this._loaTmpA.x, this._loaTmpA.y, this._loaTmpA.z);
+        lp.setXYZ(1, this._loaTmpB.x, this._loaTmpB.y, this._loaTmpB.z);
+        lp.needsUpdate = true;
+
+        // Perpendicular closest point on line-of-action from joint pivot (true 3D moment arm!)
+        this._loaDir.subVectors(this._loaTmpB, this._loaTmpA).normalize();
+        const proj = _tmpV1.subVectors(this._loaTmpJ, this._loaTmpA).dot(this._loaDir);
+        _tmpV2.copy(this._loaTmpA).addScaledVector(this._loaDir, proj);
+        const mp = this.maLine.geometry.attributes.position;
+        mp.setXYZ(0, this._loaTmpJ.x, this._loaTmpJ.y, this._loaTmpJ.z);
+        mp.setXYZ(1, _tmpV2.x, _tmpV2.y, _tmpV2.z);
+        mp.needsUpdate = true;
+
+        this.maArc.position.copy(this._loaTmpJ);
+        this.maArc.rotation.x = pivot.rotation.x;
+      } else {
+        this.loaGroup.visible = false;
       }
     }
   }
