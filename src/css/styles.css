@@ -1119,17 +1119,67 @@ input[type="range"] { width: 100%; accent-color: var(--accent); cursor: pointer;
   transition: border-color 0.18s ease, box-shadow 0.18s ease;
 }
 .strain-alarm-box.elevated {
-  border-color: rgba(245, 158, 11, 0.55);
-  background: rgba(34, 22, 6, 0.72);
+  border-color: rgba(245, 158, 11, 0.72);
+  background: rgba(34, 22, 6, 0.78);
+  animation: alarmAmberPulse 1.65s ease-in-out infinite;
 }
-.strain-alarm-box.critical {
+.strain-alarm-box.critical,
+.strain-alarm-box.yield-breach {
   border-color: #fb7185;
-  background: rgba(60, 10, 24, 0.86);
-  animation: alarmPulse 1.05s ease-in-out infinite;
+  background: rgba(68, 10, 26, 0.88);
+  animation: alarmCriticalFlash 0.72s ease-in-out infinite;
 }
-@keyframes alarmPulse {
-  0%, 100% { box-shadow: 0 0 0 0 rgba(244, 63, 94, 0.15); }
-  50% { box-shadow: 0 0 14px 1px rgba(244, 63, 94, 0.58); }
+@keyframes alarmAmberPulse {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(245, 158, 11, 0.14);
+    border-color: rgba(245, 158, 11, 0.52);
+  }
+  50% {
+    box-shadow: 0 0 12px 1px rgba(245, 158, 11, 0.45);
+    border-color: rgba(251, 191, 36, 0.95);
+  }
+}
+@keyframes alarmCriticalFlash {
+  0%, 100% {
+    background: rgba(62, 10, 24, 0.86);
+    border-color: rgba(244, 63, 94, 0.75);
+    box-shadow: 0 0 0 0 rgba(244, 63, 94, 0.25), inset 0 0 0 rgba(251, 113, 133, 0);
+  }
+  50% {
+    background: rgba(136, 19, 55, 0.94);
+    border-color: #fecdd3;
+    box-shadow: 0 0 18px 3px rgba(244, 63, 94, 0.78), inset 0 0 14px rgba(254, 205, 211, 0.24);
+  }
+}
+@keyframes badgeFlash {
+  0%, 100% {
+    background: #be123c;
+    color: #fff1f2;
+    box-shadow: 0 0 0 rgba(251, 113, 133, 0);
+    transform: scale(1);
+  }
+  50% {
+    background: #fda4af;
+    color: #4c0519;
+    box-shadow: 0 0 12px rgba(254, 205, 211, 0.95);
+    transform: scale(1.05);
+  }
+}
+@keyframes barFlash {
+  0%, 100% { filter: brightness(1); }
+  50% { filter: brightness(1.45) saturate(1.2); }
+}
+@keyframes threshFlash {
+  0%, 100% {
+    background: #fff;
+    box-shadow: 0 0 4px rgba(255, 255, 255, 0.8);
+    transform: scaleY(1);
+  }
+  50% {
+    background: #fef08a;
+    box-shadow: 0 0 10px 2px rgba(254, 240, 138, 0.95);
+    transform: scaleY(1.3);
+  }
 }
 .strain-alarm-head {
   display: flex;
@@ -1147,10 +1197,17 @@ input[type="range"] { width: 100%; accent-color: var(--accent); cursor: pointer;
   font-weight: 700;
   padding: 1.5px 5px;
   border-radius: 3px;
+  transition: transform 0.12s ease;
 }
 .alarm-pill.safe { background: rgba(16, 185, 129, 0.22); color: #6ee7b7; border: 1px solid #10b981; }
 .alarm-pill.elevated { background: rgba(245, 158, 11, 0.24); color: #fde68a; border: 1px solid #f59e0b; }
-.alarm-pill.critical { background: #e11d48; color: #fff; border: 1px solid #fda4af; }
+.alarm-pill.critical,
+.strain-alarm-box.yield-breach .alarm-pill {
+  background: #e11d48;
+  color: #fff;
+  border: 1px solid #fda4af;
+  animation: badgeFlash 0.72s ease-in-out infinite;
+}
 .strain-alarm-metrics {
   display: flex;
   justify-content: space-between;
@@ -1160,6 +1217,10 @@ input[type="range"] { width: 100%; accent-color: var(--accent); cursor: pointer;
 }
 .strain-alarm-metrics strong {
   color: #f8fafc;
+}
+.strain-alarm-box.critical .strain-alarm-metrics strong,
+.strain-alarm-box.yield-breach .strain-alarm-metrics strong {
+  color: #ffe4e6;
 }
 .strain-meter {
   position: relative;
@@ -1175,6 +1236,10 @@ input[type="range"] { width: 100%; accent-color: var(--accent); cursor: pointer;
   background: linear-gradient(90deg, #10b981 0%, #f59e0b 65%, #f43f5e 100%);
   transition: width 0.08s linear;
 }
+.strain-alarm-box.critical .strain-meter-fill,
+.strain-alarm-box.yield-breach .strain-meter-fill {
+  animation: barFlash 0.55s ease-in-out infinite;
+}
 .strain-thresh-mark {
   position: absolute;
   top: -2px;
@@ -1183,10 +1248,27 @@ input[type="range"] { width: 100%; accent-color: var(--accent); cursor: pointer;
   background: #f8fafc;
   box-shadow: 0 0 4px rgba(255, 255, 255, 0.8);
 }
+.strain-alarm-box.critical .strain-thresh-mark,
+.strain-alarm-box.yield-breach .strain-thresh-mark {
+  animation: threshFlash 0.72s ease-in-out infinite;
+}
 .strain-alarm-note {
   font-size: 9.8px;
   color: #cbd5e1;
   line-height: 1.35;
+}
+@media (prefers-reduced-motion: reduce) {
+  .strain-alarm-box.elevated,
+  .strain-alarm-box.critical,
+  .strain-alarm-box.yield-breach,
+  .alarm-pill.critical,
+  .strain-alarm-box.yield-breach .alarm-pill,
+  .strain-alarm-box.critical .strain-meter-fill,
+  .strain-alarm-box.yield-breach .strain-meter-fill,
+  .strain-alarm-box.critical .strain-thresh-mark,
+  .strain-alarm-box.yield-breach .strain-thresh-mark {
+    animation: none;
+  }
 }
 
 /* v5 Clinical Rehab Suite: Patient Folders, Slice Plane, Tour, Asymmetry & Custom Builder */

@@ -1522,9 +1522,10 @@ function animate(now) {
     const alarmBadge = el('strain-alarm-badge');
     if (alarmBox && alarmBadge) {
       const cls = sr.status.toLowerCase();
-      alarmBox.className = `strain-alarm-box ${cls}`;
+      const breached = sr.liveRatePctS >= sr.thresholdPctS || sr.theoreticalPeakPctS >= sr.thresholdPctS || sr.alarmActive;
+      alarmBox.className = `strain-alarm-box ${cls}${breached ? ' yield-breach' : ''}`;
       alarmBadge.className = `alarm-pill ${cls}`;
-      alarmBadge.textContent = sr.alarmActive ? 'AVULSION ALARM' : sr.status;
+      alarmBadge.textContent = breached ? 'AVULSION ALARM' : sr.status;
       el('sr-live').textContent = `${sr.liveRatePctS.toFixed(1)}%/s`;
       el('sr-peak').textContent = `${sr.theoreticalPeakPctS.toFixed(1)}%/s`;
       el('sr-limit').textContent = `${sr.thresholdPctS.toFixed(1)}%/s`;
